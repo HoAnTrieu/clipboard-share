@@ -50,6 +50,7 @@ const appSource = readFileSync(path.join(publicDirectory, 'app.js'), 'utf8');
  *   handleRequest?: RequestHandler,
  *   online?: boolean,
  *   iosStandalone?: boolean,
+ *   uploadStatus?: number,
  * }} BootOptions
  */
 
@@ -87,6 +88,7 @@ async function bootApp(options = {}) {
     clips = [],
     handleRequest,
     online = true,
+    uploadStatus = 200,
   } = options;
   const dom = new JSDOM(htmlSource, {
     pretendToBeVisual: true,
@@ -126,22 +128,57 @@ async function bootApp(options = {}) {
   };
 
   let socket;
+  const sockets = [];
   class FakeWebSocket {
     static CONNECTING = 0;
     static OPEN = 1;
     static CLOSING = 2;
     static CLOSED = 3;
 
+    /** @type {(() => void) | null} */
+    onclose = null;
+
     constructor() {
       socket = this;
+      sockets.push(this);
       this.readyState = FakeWebSocket.CONNECTING;
     }
 
     close() {
       this.readyState = FakeWebSocket.CLOSED;
     }
+
+    serverClose() {
+      this.readyState = FakeWebSocket.CLOSED;
+      this.onclose?.();
+    }
   }
   window.WebSocket = /** @type {any} */ (FakeWebSocket);
+  class FakeXMLHttpRequest {
+    /** @type {(() => void) | null} */
+    onload = null;
+    /** @type {(() => void) | null} */
+    onabort = null;
+    upload = {};
+    status = uploadStatus;
+    statusText = uploadStatus === 401 ? 'Unauthorized' : 'OK';
+    responseText = uploadStatus === 200
+      ? JSON.stringify({ id: 'uploaded', type: 'file', originalName: 'old.jpg', createdAt: Date.now() })
+      : JSON.stringify({ error: 'Authentication required', code: 'UNAUTHORIZED' });
+
+    open() {}
+    setRequestHeader() {}
+    getResponseHeader(name) {
+      return name.toLowerCase() === 'content-type' ? 'application/json' : null;
+    }
+    send() {
+      queueMicrotask(() => this.onload?.());
+    }
+    abort() {
+      this.onabort?.();
+    }
+  }
+  window.XMLHttpRequest = /** @type {any} */ (FakeXMLHttpRequest);
 
   window.fetch = async (input, init = {}) => {
     const requestUrl = new URL(String(input), window.location.href);
@@ -200,10 +237,66 @@ async function bootApp(options = {}) {
     close: () => dom.window.close(),
     document: window.document,
     receiveMessage: message => socket.onmessage({ data: JSON.stringify(message) }),
+    closeSocket: () => socket.serverClose(),
+    socketCount: () => sockets.length,
     scrollTargets,
     window,
   };
 }
+
+test('an expired session discovered after a realtime disconnect returns to login instead of reconnecting forever', async (t) => {
+  let authenticated = true;
+  const app = await bootApp({
+    url: 'https://clipboard.test/',
+    handleRequest: async ({ url }) => {
+      if (url.pathname === '/api/auth/me') {
+        return jsonResponse({ user: authenticated
+          ? { id: 'admin', username: 'admin', role: 'admin' }
+          : null });
+      }
+      return null;
+    },
+  });
+  t.after(app.close);
+  authenticated = false;
+  app.closeSocket();
+  await waitFor(
+    () => !app.document.querySelector('#login-screen')?.classList.contains('hidden'),
+    'expired session login screen',
+  );
+  assert.equal(app.document.querySelector('#status-text').hasAttribute('hidden'), true);
+  assert.equal(app.document.querySelector('#logout-btn').classList.contains('hidden'), true);
+});
+
+test('a healthy session reconnects its WebSocket after a transient server disconnect', async (t) => {
+  const app = await bootApp({
+    url: 'https://clipboard.test/',
+    handleRequest: async ({ url }) => url.pathname === '/api/auth/me'
+      ? jsonResponse({ user: { id: 'admin', username: 'admin', role: 'admin' } }) : null,
+  });
+  t.after(app.close);
+  app.closeSocket();
+  await waitFor(() => app.socketCount() > 1, 'realtime reconnect');
+});
+
+test('an upload 401 returns the user to login instead of leaving a failed upload card active', async (t) => {
+  const app = await bootApp({
+    url: 'https://clipboard.test/',
+    uploadStatus: 401,
+    handleRequest: async ({ url }) => url.pathname === '/api/auth/me'
+      ? jsonResponse({ user: { id: 'admin', username: 'admin', role: 'admin' } }) : null,
+  });
+  t.after(app.close);
+  const input = app.document.querySelector('#file-input');
+  const file = new File(['old image'], 'old.jpg', { type: 'image/jpeg' });
+  Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+  input.dispatchEvent(new app.window.Event('change'));
+  await waitFor(
+    () => !app.document.querySelector('#login-screen')?.classList.contains('hidden'),
+    'upload authentication login screen',
+  );
+  assert.equal(app.document.querySelectorAll('.clip-uploading').length, 0);
+});
 
 test('the initial English page and member session use MyClipboard branding and member controls', async (t) => {
   const app = await bootApp({

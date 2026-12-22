@@ -673,6 +673,35 @@ function setWsState(state) {
   renderConnectionStatus();
 }
 
+function clearConnectionStatus() {
+  const status = $('#status');
+  const text = $('#status-text');
+  const retry = $('#retry-btn');
+  if (!status || !text || !retry) return;
+  status.className = 'connection-status';
+  text.textContent = '';
+  text.setAttribute('hidden', '');
+  status.querySelector('.status-dot')?.setAttribute('hidden', '');
+  retry.hidden = true;
+}
+
+function handleAuthenticationExpired() {
+  currentUser = null;
+  clearTimeout(wsReconnectTimer);
+  for (const task of uploadTasks.values()) task.request?.abort();
+  uploadTasks.clear();
+  renderUploads();
+  if (ws) {
+    ws.onclose = null;
+    ws.close();
+    ws = null;
+  }
+  setWsState('offline');
+  clearConnectionStatus();
+  applySessionUi();
+  showLogin();
+}
+
 function announce(message) {
   const region = $('#realtime-announcer');
   if (!region) return;
@@ -801,7 +830,9 @@ async function api(method, path, body) {
     } catch {
       // Keep the HTTP status fallback when an error response cannot be parsed.
     }
-    throw apiError(res.status, res.statusText, message, code);
+    const error = apiError(res.status, res.statusText, message, code);
+    if (res.status === 401) handleAuthenticationExpired();
+    throw error;
   }
   return res.json();
 }
@@ -835,6 +866,7 @@ function uploadRequest(task, onProgress) {
         return;
       }
       const message = parsed?.error || parsed?.message || xhr.responseText.trim();
+      if (xhr.status === 401) handleAuthenticationExpired();
       reject(new Error(normalizeApiErrorMessage(xhr.status, xhr.statusText, message)));
     };
     xhr.onerror = () => reject(new Error(lang === 'pl' ? 'Błąd sieci' : 'Network error'));
@@ -1519,7 +1551,23 @@ function connectWS() {
 
   ws.onclose = () => {
     setWsState('offline');
-    if (navigator.onLine) wsReconnectTimer = setTimeout(connectWS, 2000);
+    if (!navigator.onLine) return;
+    checkSession().then((mode) => {
+      if (ws && ws.readyState !== WebSocket.CLOSED) return;
+      if (mode === 'login') {
+        currentUser = null;
+        ws = null;
+        setWsState('offline');
+        clearConnectionStatus();
+        applySessionUi();
+        showLogin();
+        return;
+      }
+      if (!ws || ws.readyState === WebSocket.CLOSED) {
+        ws = null;
+        wsReconnectTimer = setTimeout(connectWS, 2000);
+      }
+    });
   };
 
   ws.onerror = () => ws.close();
@@ -3445,6 +3493,15 @@ $('#board-password-submit')?.addEventListener('click', async () => {
 
 checkSession().then((mode) => {
   if (mode === 'login') {
+    currentUser = null;
+    if (ws) {
+      ws.onclose = null;
+      ws.close();
+      ws = null;
+    }
+    setWsState('offline');
+    clearConnectionStatus();
+    applySessionUi();
     showLogin();
     return;
   }

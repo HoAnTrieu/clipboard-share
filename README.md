@@ -72,7 +72,7 @@ One process owns the data directory. Do not run multiple instances against the s
 
 **Other devices:** The default Compose configuration listens only on loopback. Use an HTTPS reverse proxy with WebSocket forwarding for `/ws`, set `AUTH_COOKIE_SECURE=true`, and set `TRUST_PROXY` only for a trusted proxy. Match your proxy's upload limit to the app. Browser clipboard access and PWA installation need a secure context outside localhost.
 
-**CasaOS:** Import [casaos-docker-compose.yml](casaos-docker-compose.yml). This profile publishes port 3000 to the LAN and maps `/DATA/AppData/clipboard-share/data`. Make it writable by UID 1000. Keep the service off the public Internet.
+**CasaOS (AMD64):** Import [casaos-docker-compose.yml](casaos-docker-compose.yml). This profile publishes port 3000 to the LAN and maps `/DATA/AppData/clipboard-share/data`. Make it writable by UID 1000. The Docker Hub release currently supports `linux/amd64`, not ARM64. Keep the service off the public Internet.
 
 **Backup:** Stop the container and copy the **whole** data volume to protected storage. Both JSON downloads (`/api/admin/backup` and `/api/export`) include private text and user metadata, but omit password hashes, salts and uploaded file contents. Neither is a restorable backup.
 
