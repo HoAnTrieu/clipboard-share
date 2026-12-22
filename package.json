@@ -1,6 +1,6 @@
 {
   "name": "myclipboard",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "private": true,
   "description": "Family shared clipboard: a public Clipboard tab plus password-protected private rooms",
   "license": "MIT",

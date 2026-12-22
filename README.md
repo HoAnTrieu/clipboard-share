@@ -15,7 +15,7 @@ docker run -d --name myclipboard --restart unless-stopped \
   --init --read-only --cap-drop ALL --security-opt no-new-privileges \
   --pids-limit 100 --tmpfs /tmp:rw,noexec,nosuid,size=16m,mode=1777 \
   -p 127.0.0.1:3000:3000 -v myclipboard-data:/app/data \
-  hoantrieu/clipboard-share:2.1.0
+  hoantrieu/clipboard-share:2.1.1
 docker logs myclipboard
 ```
 
@@ -23,7 +23,14 @@ docker logs myclipboard
 2. Open **⚙ → Add user** to give each person a separate login.
 3. Paste text or an image, drag in a file, or choose **Attach file**. Press **Ctrl+Enter** or **⌘+Enter** to send text.
 
-The `latest` tag follows the newest published image. Pin `2.1.0` for repeatable deployments. For a source build, clone this repository and run `docker compose up -d --build` with a writable `./data` directory owned by UID 1000.
+The `latest` tag follows the newest published image. Pin `2.1.1` for repeatable deployments. For a source build, clone this repository and run `docker compose up -d --build` with a writable `./data` directory owned by UID 1000.
+
+## What's new in 2.1.1
+
+- Incoming clips preserve the editor and media player on unchanged items. Room locks, deletions and shared Clipboard clears update across connected devices.
+- Drafts stay in this browser, separated by account and room. Copy any unsent drafts before upgrading: older drafts have no account ID and will no longer appear automatically.
+- Private links return to the requested clip after unlocking. The installed web app can reopen its public interface offline and retry sign-in when connectivity returns. Clips and files still require the server.
+- Manual age-based cleanup skips locked rooms. Explicit expiry and configured retention still apply. Admin actions show errors inside the dialog.
 
 ## Shared tab or private room?
 
@@ -78,7 +85,7 @@ One process owns the data directory. Do not run multiple instances against the s
 
 ## Realtime troubleshooting
 
-**CasaOS:** On an existing install change only the image to `hoantrieu/clipboard-share:2.1.0`. Keep your current port mapping (for example `3001:3000`) and existing `/app/data` mount. Back up the directory while stopped. Reload tabs and sign in again.
+**CasaOS:** Stop the app and back up the entire data directory. Change only the image to `hoantrieu/clipboard-share:2.1.1`. Keep your current port mapping (for example `3001:3000`) and existing `/app/data` mount. Pull the image, start the container and check `/readyz`. Reload all tabs, sign in again and verify an existing file. If a proxy still serves the old interface, purge cached `/app.js` and `/sw.js`.
 
 **LAN and HTTPS:** Forward `/ws` upgrades, preserve the browser's Host including nonstandard ports, and have the proxy overwrite `X-Forwarded-Proto` with `https` for TLS requests. With no explicit origin list, matching HTTPS browser requests then work alongside direct LAN HTTP. The app uses Secure cookies for these HTTPS logins. Global proxy trust stays off. For HTTPS-only deployments, set `PUBLIC_ORIGIN=https://clips.example.org` (use your actual origin) and `AUTH_COOKIE_SECURE=true`, especially for QR links or proxies that rewrite Host. An explicit origin list restricts WebSockets to the listed origins.
 
@@ -93,7 +100,7 @@ One process owns the data directory. Do not run multiple instances against the s
 1. Record the current image ID and volume mapping. Stop the old container, back up the entire data directory, and keep the previous image for rollback.
 2. Check for non-default tabs that have no password. **A legacy tab without a password cannot be opened in 2.0 until an admin sets one.** The shared Clipboard stays accessible.
 3. Reuse your existing `/app/data` mount. The new image runs as UID 1000, not root. Check write access on the directory and its contents before starting.
-4. Start `hoantrieu/clipboard-share:2.1.0`. Sign in again, unlock a room and verify an existing file. If switching to the repository's Compose file, check the new loopback binding before relying on LAN access.
+4. Start `hoantrieu/clipboard-share:2.1.1`. Sign in again, unlock a room and verify an existing file. If switching to the repository's Compose file, check the new loopback binding before relying on LAN access.
 
 For a passwordless legacy tab, use an authenticated admin session to get its ID from `GET /api/boards`, then send `PUT /api/boards/<id>` with a JSON body containing `password` (at least four characters). Use HTTPS or localhost. This sets a password without moving or deleting the clips.
 

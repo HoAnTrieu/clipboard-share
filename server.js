@@ -299,6 +299,8 @@ function encodeRFC5987Value(value) {
 
 function contentDisposition(disposition, filename) {
   const name = downloadBasename(filename);
+  // WebKit prefers the lossy ASCII fallback even when filename* is present.
+  if (/[^\x20-\x7E]/.test(name)) return `${disposition}; filename*=UTF-8''${encodeRFC5987Value(name)}`;
   const fallback = safeAsciiDownloadName(name);
   return `${disposition}; filename="${fallback}"; filename*=UTF-8''${encodeRFC5987Value(name)}`;
 }
@@ -667,6 +669,11 @@ function authMiddleware(req, res, next) {
     if (!isPublic) authFailureLimiter.reset(address);
     req.session = result.session || null;
     req.user = userFromSession(req.session);
+    // A second tab can replace the cookie. This optional hint can only deny access.
+    const expectedUser = req.headers['x-clipboard-user'];
+    if (expectedUser !== undefined && expectedUser !== req.user?.id) {
+      return res.status(401).json({ error: 'Session changed', code: 'SESSION_CHANGED' });
+    }
     if (result.setTokenCookie) {
       res.setHeader('Set-Cookie', authCookieHeader(req));
     }
@@ -1509,14 +1516,14 @@ app.post('/api/admin/reset-database', requireAdmin, async (_req, res) => {
   res.json({ ok: true });
 });
 
-app.post('/api/admin/clear-default-board', requireAdmin, async (req, res) => {
+app.post('/api/admin/clear-default-board', requireAdmin, async (_req, res) => {
   const files = await commitStoreMutation((draft, context) => {
     const removed = boardFileData(draft, 'default');
     draft.clips.default = [];
     context.storedBinaryBytes -= removed.reduce((total, item) => total + item.size, 0);
     return removed;
   });
-  broadcast({ type: 'board-updated', board: serializeBoardForBroadcast(store.boards.find(item => item.id === 'default')) });
+  broadcast({ type: 'board-cleared', boardId: 'default' });
   await unlinkCommittedFiles(files);
   res.json({ ok: true });
 });
@@ -2412,6 +2419,10 @@ server.on('upgrade', (req, socket, head) => {
       );
     }
 
+    const expectedUser = requestUrl.searchParams.get('userId');
+    if (expectedUser !== null && expectedUser !== result.session?.userId) {
+      return rejectUpgrade(socket, 401, 'Unauthorized');
+    }
     authFailureLimiter.reset(address);
     wss.handleUpgrade(req, socket, head, (ws) => {
       ws.session = result.session || null;
@@ -2523,7 +2534,7 @@ function buildCleanupPlan(candidateStore, now, { boardId = null, olderThan = nul
         && CLIP_RETENTION_MS > 0
         && Number.isSafeInteger(clip.createdAt)
         && clip.createdAt <= now - CLIP_RETENTION_MS;
-      const oldEnoughForMaintenance = !clip.pinned
+      const oldEnoughForMaintenance = !board.locked && !clip.pinned
         && olderThan !== null
         && Number.isSafeInteger(clip.createdAt)
         && clip.createdAt < olderThan;

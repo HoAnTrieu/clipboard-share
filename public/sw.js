@@ -1,4 +1,4 @@
-const CACHE_NAME = 'myclipboard-v10';
+const CACHE_NAME = 'myclipboard-v11';
 const SHELL_ASSETS = [
   '/',
   '/highlight.js',
@@ -34,17 +34,16 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  // Never cache credentials or one-time tokens embedded in a query string.
-  if (url.search) return;
-  const cacheKey = request.mode === 'navigate' && url.pathname === '/'
-    ? new Request('/')
-    : request;
+  const home = request.mode === 'navigate' && url.pathname === '/';
+  // Offline QR links may read the public shell. Never store a query response.
+  if (url.search && !(home && /^\?lang=(?:en|pl)$/i.test(url.search))) return;
+  const cacheKey = home ? new Request('/') : request;
   if (!CACHEABLE_PATHS.has(url.pathname)) return;
 
   event.respondWith(
     fetch(request)
       .then((response) => {
-        if (response.ok && (response.type === 'basic' || response.type === 'default')) {
+        if (!url.search && response.ok && (response.type === 'basic' || response.type === 'default')) {
           const clone = response.clone();
           event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.put(cacheKey, clone)));
         }

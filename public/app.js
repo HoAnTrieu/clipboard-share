@@ -512,8 +512,9 @@ let boards = [];
 
 function mergeBoardFromEvent(existing, incoming, { unlocksRevoked = false } = {}) {
   if (!incoming) return existing;
+  // The server sends a full board and omits `locked` when it is false.
+  // Only the room password grant belongs to this browser session.
   return {
-    ...(existing || {}),
     ...incoming,
     unlocked: unlocksRevoked ? false : Boolean(existing?.unlocked),
   };
@@ -535,7 +536,7 @@ let loadedClipsQueryKey = null;
 const unreadCounts = {};
 let hiddenClipCount = 0;
 let isDraggingTab = false;
-let renderedClipIds = new Set();
+const clipViews = new WeakMap();
 let renderedBoardIds = new Set();
 const linkPreviewCache = new Map();
 let searchQuery = '';
@@ -559,6 +560,7 @@ let expiryClipContext = null;
 const textSendInFlightBoards = new Set();
 let shareClipContext = null;
 let cleanupPreviewState = null;
+let cleanupPreviewVersion = 0;
 const dialogOpeners = new WeakMap();
 const dialogFocusFallbacks = new WeakMap();
 const connectionState = {
@@ -571,25 +573,32 @@ const uploadTasks = new Map();
 const activeDownloadButtons = new Map();
 let filePickerBoardId = null;
 
-const drafts = (function readDrafts() {
+let drafts = {};
+
+function draftStorageKey() {
+  // Older drafts have no owner. Never assign them to the next account to sign in.
+  return currentUser?.id ? `${DRAFTS_STORAGE_KEY}:${currentUser.id}` : DRAFTS_STORAGE_KEY;
+}
+
+function readDrafts() {
   try {
-    const value = JSON.parse(localStorage.getItem(DRAFTS_STORAGE_KEY) || '{}');
+    const value = JSON.parse(localStorage.getItem(draftStorageKey()) || '{}');
     return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   } catch {
     return {};
   }
-})();
+}
 
 function draftFor(boardId) {
   return typeof drafts[boardId] === 'string' ? drafts[boardId] : '';
 }
 
 function saveDraft(boardId, value) {
-  if (!boardId) return;
+  if (!sessionActive || !boardId) return;
   if (value) drafts[boardId] = value;
   else delete drafts[boardId];
   try {
-    localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(drafts));
+    localStorage.setItem(draftStorageKey(), JSON.stringify(drafts));
   } catch {
     // A draft remaining in memory is still preferable to clearing the editor.
   }
@@ -605,13 +614,15 @@ function restoreDraft(boardId) {
 
 function selectBoard(boardId, { clearHash = true, scrollToTop = true } = {}) {
   const board = boards.find(item => item.id === boardId);
+  if (!board) return false;
   if (board?.hasPassword && !board.unlocked) {
     openBoardPasswordModal(boardId);
     return false;
   }
   if (!boardId || boardId === currentBoardId) return false;
   clearTimeout(searchDebounceTimer);
-  saveDraft(currentBoardId, $('#text-input').value);
+  if (boards.some(item => item.id === currentBoardId)) saveDraft(currentBoardId, $('#text-input').value);
+  resetCleanupPreview();
   setSelectionMode(false);
   currentBoardId = boardId;
   clips = [];
@@ -700,20 +711,50 @@ function clearConnectionStatus() {
 function handleAuthenticationExpired() {
   sessionActive = false;
   currentUser = null;
+  stopSessionRetry();
+  drafts = {};
   stopRealtime();
+  syncPromise = null;
+  syncQueued = false;
   roomAccessVersion++;
   loadClipsRequestId++;
   pendingUnlock = null;
   clearTimeout(wsReconcileTimer);
-  for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+  wsReconcileFocus = null;
+  clearTimeout(searchDebounceTimer);
+  searchQuery = '';
+  clipTypeFilter = 'all';
+  $('#search-input').value = '';
+  $('#type-filter').value = 'all';
+  focusedClipHash = '';
+  if (clipTargetFromHash()) history.replaceState(null, '', location.pathname + location.search);
+  for (const dialog of document.querySelectorAll('dialog[open]')) closeDialog(dialog);
   boards = [];
   clips = [];
   currentBoardId = 'default';
   loadedClipsQueryKey = null;
+  initialBoardsLoaded = initialClipsLoaded = false;
+  nextClipsCursor = null;
+  clipsLoadingMore = false;
+  totalClips = hiddenClipCount = 0;
+  for (const id of Object.keys(unreadCounts)) delete unreadCounts[id];
+  updateTitle();
+  selectionMode = false;
+  selectedClipIds.clear();
+  activeDownloadButtons.clear();
+  textSendInFlightBoards.clear();
+  linkPreviewCache.clear();
+  filePickerBoardId = null;
+  resetCleanupPreview();
   $('#clips').replaceChildren();
   $('#tabs').replaceChildren();
+  $('#users-list').replaceChildren();
+  $('#result-count').textContent = '';
+  $('#board-heading').textContent = '';
+  $('#board-badges').replaceChildren();
+  $('#share-link').value = '';
   $('#text-input').value = '';
-  $('#login-password').value = '';
+  for (const field of document.querySelectorAll('input[type=password]')) field.value = '';
   for (const task of uploadTasks.values()) task.request?.abort();
   uploadTasks.clear();
   renderUploads();
@@ -831,6 +872,7 @@ function isBoardPasswordRequired(error) {
 async function api(method, path, body, signal) {
   const user = currentUser;
   const opts = { method, headers: {}, credentials: 'include', signal };
+  if (user?.id) opts.headers['X-Clipboard-User'] = user.id;
   if (body !== undefined) {
     opts.headers['Content-Type'] = 'application/json';
     opts.body = JSON.stringify(body);
@@ -856,7 +898,9 @@ async function api(method, path, body, signal) {
       && code !== 'INVALID_BOARD_PASSWORD' && code !== 'INVALID_CREDENTIALS') handleAuthenticationExpired();
     throw error;
   }
-  return res.json();
+  const result = await res.json();
+  if (user !== currentUser) throw new DOMException('Session changed', 'AbortError');
+  return result;
 }
 
 function uploadRequest(task, onProgress) {
@@ -867,6 +911,7 @@ function uploadRequest(task, onProgress) {
     xhr = new XMLHttpRequest();
     xhr.open('POST', '/api/boards/' + encodeURIComponent(task.boardId) + '/uploads');
     xhr.withCredentials = true;
+    if (user?.id) xhr.setRequestHeader('X-Clipboard-User', user.id);
     xhr.setRequestHeader('Content-Type', task.blob.type || 'application/octet-stream');
     xhr.setRequestHeader('X-Clip-Type', task.type);
     if (task.originalName) {
@@ -938,19 +983,67 @@ function stripTokenFromUrl() {
 
 let roomAccessVersion = 0;
 
-function revokeRoomAccess(boardId) {
-  roomAccessVersion++;
-  if (boardPasswordBoardId === boardId) pendingUnlock = null;
-  if (shareClipContext?.boardId === boardId) closeShareModal();
-  if (expiryClipContext?.boardId === boardId) closeClipExpiryModal();
-  if (currentBoardId !== boardId) return;
+function closeClipDialogs(boardId, clipId = null) {
+  const matches = context => context?.boardId === boardId && (!clipId || context.clipId === clipId);
+  if (matches(shareClipContext)) closeShareModal();
+  if (matches(expiryClipContext)) closeClipExpiryModal();
+}
 
-  // Discard private content synchronously, before any network request.
+function discardBoardClips(boardId) {
+  closeClipDialogs(boardId);
+  delete unreadCounts[boardId];
+  updateTitle();
+  if (boardId !== currentBoardId) return;
+  loadClipsRequestId++;
   clearTimeout(wsReconcileTimer);
   wsReconcileFocus = null;
   for (const clip of clips) activeDownloadButtons.delete(clip.id);
   clips = [];
-  $('#clips').replaceChildren();
+  loadedClipsQueryKey = null;
+  totalClips = 0;
+  nextClipsCursor = null;
+  clipsLoadingMore = false;
+  setSelectionMode(false);
+  resetCleanupPreview();
+}
+
+function discardRemovedBoard(boardId) {
+  discardBoardClips(boardId);
+  if (boardPasswordBoardId === boardId) {
+    pendingUnlock = null;
+    closeDialog($('#board-password-modal'));
+  }
+  if (manageBoardId === boardId) closeManageBoardModal();
+  if (unlockBoardId === boardId) closeUnlockModal();
+  if (draftFor(boardId)) saveDraft(boardId, '');
+  for (const task of uploadTasks.values()) {
+    if (task.boardId !== boardId) continue;
+    task.request?.abort();
+    uploadTasks.delete(task.id);
+  }
+}
+
+function resetBoardList() {
+  roomAccessVersion++;
+  hiddenClipCount = 0;
+  for (const board of boards) {
+    if (board.id === 'default') discardBoardClips(board.id);
+    else discardRemovedBoard(board.id);
+  }
+  boards = boards.filter(board => board.id === 'default');
+  currentBoardId = 'default';
+  renderTabs();
+  restoreDraft(currentBoardId);
+  renderUploads();
+  syncFromServer();
+}
+
+function revokeRoomAccess(boardId) {
+  roomAccessVersion++;
+  if (boardPasswordBoardId === boardId) pendingUnlock = null;
+  // Discard private content synchronously, before any network request.
+  discardBoardClips(boardId);
+  if (currentBoardId !== boardId) return;
   selectBoard('default');
   openBoardPasswordModal(boardId);
 }
@@ -959,9 +1052,12 @@ async function loadBoards() {
   const version = roomAccessVersion;
   const fresh = await api('GET', '/boards');
   if (version !== roomAccessVersion) return false;
+  const boardIds = new Set(fresh.map(b => b.id));
+  for (const board of boards) {
+    if (!boardIds.has(board.id)) discardRemovedBoard(board.id);
+  }
   boards = fresh;
   initialBoardsLoaded = true;
-  const boardIds = new Set(boards.map(b => b.id));
   Object.keys(unreadCounts).forEach((id) => {
     if (!boardIds.has(id)) delete unreadCounts[id];
   });
@@ -971,7 +1067,7 @@ async function loadBoards() {
     currentBoardId = target.boardId;
   }
   if (boards.length && !boards.some(b => b.id === currentBoardId)) {
-    currentBoardId = boards[0].id;
+    currentBoardId = boardIds.has('default') ? 'default' : boards[0].id;
   }
   const current = boards.find(board => board.id === currentBoardId);
   if (current?.hasPassword && !current.unlocked) {
@@ -1012,15 +1108,13 @@ async function loadClips(boardId = currentBoardId, { append = false } = {}) {
   if (append && !cursor) return 0;
   const queryKey = clipsQueryKey(boardId);
   const canKeepCurrentView = !append && loadedClipsQueryKey === queryKey;
-  if (!append) {
+  if (!append && !canKeepCurrentView) {
     selectionMode = false;
     selectedClipIds.clear();
-    if (!canKeepCurrentView) {
-      clips = [];
-      loadedClipsQueryKey = null;
-      totalClips = 0;
-      nextClipsCursor = null;
-    }
+    clips = [];
+    loadedClipsQueryKey = null;
+    totalClips = 0;
+    nextClipsCursor = null;
   }
   const container = $('#clips');
   container.setAttribute('aria-busy', 'true');
@@ -1033,19 +1127,37 @@ async function loadClips(boardId = currentBoardId, { append = false } = {}) {
     container.replaceChildren(loading);
   }
   try {
-    const page = await api('GET', clipsRequestPath(boardId, cursor));
-    if (requestId !== loadClipsRequestId || boardId !== currentBoardId || queryKey !== clipsQueryKey(boardId)) return 0;
-    if (version !== clipStateVersion) return loadClips(boardId, { append: false });
-    if (!page || !Array.isArray(page.items)) throw new Error(t('syncError'));
+    // A background refresh must not drop a later page while someone is editing it.
+    const visibleCount = canKeepCurrentView ? clips.length : 0;
     const existingIds = new Set(append ? clips.map(clip => clip.id) : []);
-    const newItems = page.items.filter(clip => !existingIds.has(clip.id));
+    const newItems = [];
+    let page;
+    let next = cursor;
+    do {
+      page = await api('GET', clipsRequestPath(boardId, next));
+      if (requestId !== loadClipsRequestId || boardId !== currentBoardId || queryKey !== clipsQueryKey(boardId)) return 0;
+      if (version !== clipStateVersion) return loadClips(boardId, { append: false });
+      if (!page || !Array.isArray(page.items)) throw new Error(t('syncError'));
+      const previousCount = newItems.length;
+      for (const clip of page.items) {
+        if (existingIds.has(clip.id)) continue;
+        existingIds.add(clip.id);
+        newItems.push(clip);
+      }
+      if (previousCount === newItems.length) break;
+      next = page.nextCursor;
+    } while (next && newItems.length < visibleCount);
+    if (canKeepCurrentView && !page.nextCursor && !searchQuery && clipTypeFilter === 'all') {
+      for (const clip of clips) {
+        if (!existingIds.has(clip.id)) closeClipDialogs(boardId, clip.id);
+      }
+    }
     clips = append ? [...clips, ...newItems] : newItems;
     loadedClipsQueryKey = queryKey;
     nextClipsCursor = page.nextCursor || null;
     totalClips = Number.isSafeInteger(page.total) ? page.total : clips.length;
     initialClipsLoaded = true;
     container.setAttribute('aria-busy', 'false');
-    renderedClipIds.clear();
     renderClips();
     focusClipFromHash();
     if (append && newItems.length) announce(t('loadedMore', { count: newItems.length }));
@@ -1116,22 +1228,25 @@ async function syncFromServer() {
     return syncPromise;
   }
 
+  const user = currentUser;
   setApiState('loading');
   syncPromise = (async () => {
     do {
       syncQueued = false;
       if (await loadBoards()) await loadClips();
+      if (!sessionActive || user !== currentUser) return;
       lastSyncAt = Date.now();
     } while (syncQueued && sessionActive);
     setApiState('online');
   })()
     .catch((error) => {
+      if (!sessionActive || user !== currentUser) return;
       console.warn('Sync failed:', error);
       setApiState('error', error.message || t('syncError'));
       renderSyncError(error.message);
     })
     .finally(() => {
-      syncPromise = null;
+      if (user === currentUser) syncPromise = null;
     });
 
   return syncPromise;
@@ -1178,7 +1293,7 @@ async function sendClip(boardId, type, content, originalName) {
     if (boardId === currentBoardId) addClipToCurrentQuery(clip);
     return clip;
   } catch (e) {
-    showToast(t('sendError', { message: e.message }));
+    if (e.name !== 'AbortError') showToast(t('sendError', { message: e.message }));
     throw e;
   }
 }
@@ -1311,15 +1426,8 @@ async function deleteClip(boardId, clipId) {
     selectedClipIds.delete(clipId);
     if (wasLoaded) totalClips = Math.max(0, totalClips - 1);
     clipStateVersion++;
-    if (el) {
-      animateClipOut(el, () => {
-        renderedClipIds.delete(clipId);
-        renderClips();
-      });
-    } else {
-      renderedClipIds.delete(clipId);
-      renderClips();
-    }
+    if (el) animateClipOut(el, renderClips);
+    else renderClips();
   } catch (e) {
     showToast(t('deleteError'));
   }
@@ -1366,20 +1474,19 @@ async function createBoard(name, expiresIn, password) {
   return board;
 }
 
-function animateTabOut(boardId, callback) {
-  callback();
+function removeBoard(boardId) {
+  if (!boards.some(board => board.id === boardId)) return;
+  roomAccessVersion++;
+  boards = boards.filter(board => board.id !== boardId);
+  discardRemovedBoard(boardId);
+  if (currentBoardId === boardId) selectBoard('default');
+  else renderTabs();
 }
 
 async function deleteBoard(boardId) {
   if (!confirm(t('confirmDelete'))) return false;
   await api('DELETE', '/boards/' + encodeURIComponent(boardId));
-  boards = boards.filter(board => board.id !== boardId);
-  delete unreadCounts[boardId];
-  if (currentBoardId === boardId) {
-    const fallback = boards.find(board => board.id === 'default') || boards[0];
-    if (fallback) selectBoard(fallback.id, { clearHash: false });
-  }
-  renderTabs();
+  removeBoard(boardId);
   return true;
 }
 
@@ -1549,7 +1656,8 @@ function connectWS() {
   setWsState('connecting');
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   try {
-    ws = new WebSocket(proto + '//' + location.host + '/ws');
+    const account = currentUser?.id ? '?userId=' + encodeURIComponent(currentUser.id) : '';
+    ws = new WebSocket(proto + '//' + location.host + '/ws' + account);
   } catch {
     retryRealtime();
     return;
@@ -1605,13 +1713,14 @@ function connectWS() {
         break;
       }
       case 'clip-deleted':
+        closeClipDialogs(msg.boardId, msg.clipId);
+        activeDownloadButtons.delete(msg.clipId);
         if (msg.boardId === currentBoardId) {
           const wasLoaded = clips.some(clip => clip.id === msg.clipId);
           clips = clips.filter(c => c.id !== msg.clipId);
           selectedClipIds.delete(msg.clipId);
           if (wasLoaded) totalClips = Math.max(0, totalClips - 1);
           clipStateVersion++;
-          renderedClipIds.delete(msg.clipId);
           renderClips();
           if (!wasLoaded) scheduleClipsReconcile();
         }
@@ -1653,13 +1762,14 @@ function connectWS() {
         break;
       }
       case 'board-deleted':
-        animateTabOut(msg.boardId, () => {
-          boards = boards.filter(b => b.id !== msg.boardId);
-          if (currentBoardId === msg.boardId) {
-            selectBoard('default', { clearHash: false });
-          }
-          renderTabs();
-        });
+        removeBoard(msg.boardId);
+        break;
+      case 'board-cleared':
+        discardBoardClips(msg.boardId);
+        renderTabs();
+        break;
+      case 'db-reset':
+        resetBoardList();
         break;
       case 'boards-reordered':
         boards.sort((a, b) => msg.ids.indexOf(a.id) - msg.ids.indexOf(b.id));
@@ -1881,7 +1991,8 @@ function focusClipElement(clipId) {
 function focusClipFromHash() {
   const target = clipTargetFromHash();
   if (!target) return;
-  if (location.hash === focusedClipHash) return;
+  const hash = location.hash;
+  if (hash === focusedClipHash) return;
   if (target.boardId !== currentBoardId) {
     if (boards.some(board => board.id === target.boardId)) {
       selectBoard(target.boardId, { clearHash: false, scrollToTop: false });
@@ -1900,8 +2011,9 @@ function focusClipFromHash() {
   }
   if ($('#clips').getAttribute('aria-busy') === 'true') return;
   requestAnimationFrame(() => {
+    if (hash !== location.hash || hash === focusedClipHash || target.boardId !== currentBoardId) return;
     if (focusClipElement(target.clipId)) {
-      focusedClipHash = location.hash;
+      focusedClipHash = hash;
     } else if (nextClipsCursor && !clipsLoadingMore) {
       loadClips(currentBoardId, { append: true })
         .then(() => focusClipFromHash())
@@ -2001,6 +2113,7 @@ function createClipElement(clip, boardId = currentBoardId) {
   const article = document.createElement('article');
   const board = boards.find(item => item.id === boardId);
   const isLocked = !!board?.locked;
+  clipViews.set(el, { boardId, clip, isLocked, selectionMode });
 
   // Header
   const header = document.createElement('div');
@@ -2202,6 +2315,17 @@ function createClipElement(clip, boardId = currentBoardId) {
   return el;
 }
 
+function canReuseClipRow(row, clip, locked) {
+  const view = clipViews.get(row);
+  if (!view || view.boardId !== currentBoardId || view.isLocked !== locked) return false;
+  if (row.classList.contains('editing')) return true;
+  if (view.selectionMode !== selectionMode || row.classList.contains('is-selected') !== selectedClipIds.has(clip.id)) {
+    return false;
+  }
+  return view.clip === clip || (Object.keys(view.clip).length === Object.keys(clip).length
+    && Object.keys(clip).every(key => view.clip[key] === clip[key]));
+}
+
 function renderClips() {
   const container = $('#clips');
   const nextClips = visibleClips();
@@ -2211,7 +2335,6 @@ function renderClips() {
   renderPagination();
 
   if (!clips.length) {
-    renderedClipIds.clear();
     const item = document.createElement('li');
     item.className = 'empty-state';
     item.textContent = searchQuery || clipTypeFilter !== 'all' ? t('noSearchResults') : t('empty');
@@ -2219,14 +2342,25 @@ function renderClips() {
     return;
   }
 
-  container.replaceChildren();
-  nextClips.forEach(clip => {
-    container.appendChild(createClipElement(clip, currentBoardId));
+  // Leave unchanged rows mounted so a live update keeps the caret and media playback.
+  const locked = !!boards.find(board => board.id === currentBoardId)?.locked;
+  const oldRows = new Map(Array.from(container.children, row => [row.dataset.id, row]));
+  const rows = nextClips.map(clip => {
+    const row = oldRows.get(clip.id);
+    if (!canReuseClipRow(row, clip, locked)) return createClipElement(clip, currentBoardId);
+    oldRows.delete(clip.id);
+    return row;
   });
-  renderedClipIds = new Set(nextClips.map(c => c.id));
+  for (const row of oldRows.values()) row.remove();
+  let next = container.firstElementChild;
+  for (const row of rows) {
+    if (next === row) next = next.nextElementSibling;
+    else container.insertBefore(row, next);
+  }
 }
 
 function startEditClip(boardId, clip, el) {
+  if (el.classList.contains('editing')) return;
   const content = el.querySelector('.clip-content');
   if (!content) return;
   content.innerHTML = '';
@@ -2251,6 +2385,7 @@ function startEditClip(boardId, clip, el) {
 
   const finish = () => {
     el.classList.remove('editing');
+    clipViews.delete(el);
     renderClips();
     focusClipElement(clip.id);
   };
@@ -2512,7 +2647,8 @@ document.addEventListener('drop', (e) => {
 async function sendText() {
   const textarea = $('#text-input');
   const boardId = currentBoardId;
-  if (!navigator.onLine
+  const user = currentUser;
+  if (!sessionActive || !navigator.onLine
     || textSendInFlightBoards.has(boardId)) return;
   const text = textarea.value;
   if (!text.trim()) return;
@@ -2529,8 +2665,10 @@ async function sendText() {
   } catch {
     // Keep the exact draft for retry, including leading and trailing whitespace.
   } finally {
-    textSendInFlightBoards.delete(boardId);
-    updateComposerState();
+    if (user === currentUser) {
+      textSendInFlightBoards.delete(boardId);
+      updateComposerState();
+    }
   }
 }
 
@@ -2763,12 +2901,13 @@ function closeDialog(dialog) {
   if (dialog.open && typeof dialog.close === 'function') dialog.close();
   else {
     dialog.removeAttribute('open');
-    restoreDialogFocus(dialog);
+    dialog.dispatchEvent(new Event('close'));
   }
 }
 
 function prepareDialog(dialog) {
   dialog.addEventListener('close', () => {
+    if (dialog.id === 'board-password-modal' && clipTargetFromHash()?.boardId === currentBoardId) return;
     restoreDialogFocus(dialog);
   });
   dialog.addEventListener('click', (event) => {
@@ -3240,6 +3379,7 @@ async function loadStorageStatus() {
 }
 
 function resetCleanupPreview() {
+  cleanupPreviewVersion++;
   cleanupPreviewState = null;
   $('#cleanup-result').textContent = '';
   $('#cleanup-confirm').hidden = true;
@@ -3248,7 +3388,9 @@ function resetCleanupPreview() {
 function cleanupRequestBody(dryRun) {
   const age = Number($('#cleanup-age').value);
   const body = { dryRun, olderThan: Date.now() - age };
-  if ($('#cleanup-scope').value === 'board') body.boardId = currentBoardId;
+  if ($('#cleanup-scope').value === 'board' || (currentUser && currentUser.role !== 'admin')) {
+    body.boardId = currentBoardId;
+  }
   return body;
 }
 
@@ -3276,6 +3418,7 @@ function openStorageModal(event) {
 
 $('#storage-refresh').addEventListener('click', loadStorageStatus);
 $('#storage-close').addEventListener('click', () => closeDialog($('#storage-modal')));
+$('#storage-modal').addEventListener('close', resetCleanupPreview);
 $('#cleanup-scope').addEventListener('change', resetCleanupPreview);
 $('#cleanup-age').addEventListener('change', resetCleanupPreview);
 
@@ -3283,9 +3426,11 @@ $('#cleanup-preview').addEventListener('click', async () => {
   const button = $('#cleanup-preview');
   button.disabled = true;
   resetCleanupPreview();
+  const version = cleanupPreviewVersion;
   try {
     const request = cleanupRequestBody(true);
     const result = await api('POST', '/maintenance/cleanup', request);
+    if (version !== cleanupPreviewVersion) return;
     const summary = cleanupCounts(result, true);
     cleanupPreviewState = { request: { ...request, dryRun: false }, ...summary };
     $('#cleanup-result').textContent = `${t('cleanupPreviewResult', {
@@ -3294,6 +3439,7 @@ $('#cleanup-preview').addEventListener('click', async () => {
     })}. ${t('cleanupBreakdown', summary)}`;
     $('#cleanup-confirm').hidden = summary.count === 0;
   } catch (error) {
+    if (version !== cleanupPreviewVersion) return;
     $('#cleanup-result').textContent = `${t('cleanupError')}: ${error.message}`;
   } finally {
     button.disabled = false;
@@ -3310,8 +3456,10 @@ $('#cleanup-confirm').addEventListener('click', async () => {
   if (!confirm(message)) return;
   const button = $('#cleanup-confirm');
   button.disabled = true;
+  $('#cleanup-preview').disabled = true;
   try {
     const result = await api('POST', '/maintenance/cleanup', preview.request);
+    if (cleanupPreviewState !== preview) return;
     const summary = cleanupCounts(result, false);
     $('#cleanup-result').textContent = `${t('cleanupDone', {
       count: summary.count,
@@ -3322,8 +3470,11 @@ $('#cleanup-confirm').addEventListener('click', async () => {
     await loadStorageStatus();
     scheduleClipsReconcile(0);
   } catch (error) {
+    if (cleanupPreviewState !== preview) return;
     $('#cleanup-result').textContent = `${t('cleanupError')}: ${error.message}`;
+  } finally {
     button.disabled = false;
+    $('#cleanup-preview').disabled = false;
   }
 });
 
@@ -3392,24 +3543,38 @@ document.addEventListener('keydown', (event) => {
   }
 });
 
-async function checkSession() {
+let sessionRetryTimer = null;
+
+function stopSessionRetry() {
+  clearTimeout(sessionRetryTimer);
+  sessionRetryTimer = null;
+}
+
+async function restoreSession(delay = 1500) {
+  stopSessionRetry();
   try {
     const data = await api('GET', '/auth/me');
-    if (data.user) {
-      currentUser = data.user;
-      return 'user';
-    }
-    return 'login';
+    if (!data.user) return showLogin();
+    return startSession(data.user);
   } catch (error) {
-    const message = String(error.message || '');
-    if (message.includes('Unexpected request') || message.includes('404')) return 'open';
-    return 'login';
+    if (sessionActive || error.name === 'AbortError') return;
+    if (error.status === 404) return startSession(null);
+    showLogin();
+    if (!error.status || error.status >= 500) {
+      $('#login-error').textContent = t(navigator.onLine ? 'syncError' : 'offline');
+      $('#login-error').classList.remove('hidden');
+      // An offline service worker navigation can still report navigator.onLine.
+      sessionRetryTimer = setTimeout(() => restoreSession(Math.min(delay * 2, 30000)), delay);
+    }
   }
 }
 
 function applySessionUi() {
   $('#storage-export').hidden = currentUser?.role !== 'admin';
   $('#storage-backup-note').hidden = currentUser?.role !== 'admin';
+  const scope = $('#cleanup-scope');
+  scope.options[1].disabled = Boolean(currentUser) && currentUser.role !== 'admin';
+  scope.value = 'board';
   const adminBtn = $('#admin-btn');
   const logoutBtn = $('#logout-btn');
   if (adminBtn) adminBtn.classList.toggle('hidden', currentUser?.role !== 'admin');
@@ -3422,18 +3587,23 @@ function showLogin() {
   $('#login-screen')?.classList.remove('hidden');
 }
 
-function hideLogin() {
+function startSession(user) {
+  currentUser = user;
   sessionActive = true;
+  stopSessionRetry();
+  drafts = readDrafts();
+  $('#login-password').value = '';
+  $('#login-error').classList.add('hidden');
   $('#login-screen')?.classList.add('hidden');
+  applySessionUi();
+  connectWS();
+  return syncFromServer();
 }
 
 async function login(username, password) {
+  stopSessionRetry();
   const data = await api('POST', '/auth/login', { username, password });
-  currentUser = data.user;
-  hideLogin();
-  applySessionUi();
-  connectWS();
-  await syncFromServer();
+  return startSession(data.user);
 }
 
 function logout() {
@@ -3445,10 +3615,10 @@ let boardPasswordBoardId = null;
 let pendingUnlock = null;
 
 function openBoardPasswordModal(boardId) {
+  const dialog = $('#board-password-modal');
+  if (!dialog || (dialog.open && boardPasswordBoardId === boardId)) return;
   pendingUnlock = null;
   boardPasswordBoardId = boardId;
-  const dialog = $('#board-password-modal');
-  if (!dialog) return;
   const board = boards.find(item => item.id === boardId);
   $('#board-password-title').textContent = t('boardPassword');
   $('#board-password-desc').textContent = t('boardPasswordPrompt');
@@ -3474,8 +3644,32 @@ $('#login-form')?.addEventListener('submit', async (event) => {
   }
 });
 
+async function runAdminAction(button, action) {
+  const dialog = button.closest('dialog');
+  dialog.querySelector('[role=alert]')?.remove();
+  button.disabled = true;
+  try {
+    await action();
+  } catch (error) {
+    if (dialog.open && error.name !== 'AbortError') showAdminError(dialog, error);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function showAdminError(dialog, error) {
+  dialog.querySelector('[role=alert]')?.remove();
+  const box = document.createElement('div');
+  box.className = 'login-error';
+  box.setAttribute('role', 'alert');
+  box.textContent = error.message || t('syncError');
+  dialog.querySelector('form').prepend(box);
+  dialog.scrollTop = 0;
+}
+
 $('#logout-btn')?.addEventListener('click', logout);
 $('#admin-btn')?.addEventListener('click', () => {
+  $('#admin-modal [role=alert]')?.remove();
   if ($('#admin-modal')) openDialog($('#admin-modal'), $('#add-user-btn'));
   loadAdminUsers();
 });
@@ -3509,8 +3703,10 @@ async function loadAdminUsers() {
         del.textContent = 'Delete';
         del.addEventListener('click', async () => {
           if (!confirm('Delete this user?')) return;
-          await api('DELETE', '/admin/users/' + user.id);
-          loadAdminUsers();
+          await runAdminAction(del, async () => {
+            await api('DELETE', '/admin/users/' + user.id);
+            await loadAdminUsers();
+          });
         });
         actions.appendChild(del);
       }
@@ -3518,11 +3714,12 @@ async function loadAdminUsers() {
       container.appendChild(item);
     });
   } catch (error) {
-    showToast(error.message);
+    if ($('#admin-modal').open && error.name !== 'AbortError') showAdminError($('#admin-modal'), error);
   }
 }
 
 $('#add-user-btn')?.addEventListener('click', () => {
+  $('#user-modal [role=alert]')?.remove();
   $('#user-modal-id').value = '';
   $('#user-modal-username').value = '';
   $('#user-modal-password').value = '';
@@ -3530,8 +3727,8 @@ $('#add-user-btn')?.addEventListener('click', () => {
   openDialog($('#user-modal'), $('#user-modal-username'));
 });
 $('#user-modal-cancel')?.addEventListener('click', () => closeDialog($('#user-modal')));
-$('#user-modal-save')?.addEventListener('click', async () => {
-  try {
+$('#user-modal-save')?.addEventListener('click', event => {
+  runAdminAction(event.currentTarget, async () => {
     const body = {
       username: $('#user-modal-username').value.trim(),
       role: $('#user-modal-role').value,
@@ -3539,11 +3736,10 @@ $('#user-modal-save')?.addEventListener('click', async () => {
     const password = $('#user-modal-password').value;
     if (password) body.password = password;
     await api('POST', '/admin/users', body);
+    $('#user-modal-password').value = '';
     closeDialog($('#user-modal'));
-    loadAdminUsers();
-  } catch (error) {
-    showToast(error.message);
-  }
+    await loadAdminUsers();
+  });
 });
 $('#backup-db-btn')?.addEventListener('click', () => {
   const link = document.createElement('a');
@@ -3551,21 +3747,34 @@ $('#backup-db-btn')?.addEventListener('click', () => {
   link.download = 'clipboard-backup.json';
   link.click();
 });
-$('#clear-default-btn')?.addEventListener('click', async () => {
+$('#clear-default-btn')?.addEventListener('click', event => {
   if (!confirm('Clear the shared Clipboard tab?')) return;
-  await api('POST', '/admin/clear-default-board');
-  loadClips('default').catch(() => {});
+  runAdminAction(event.currentTarget, async () => {
+    await api('POST', '/admin/clear-default-board');
+    if (currentBoardId === 'default') await loadClips();
+  });
 });
-$('#reset-db-btn')?.addEventListener('click', async () => {
+$('#reset-db-btn')?.addEventListener('click', event => {
   if (!confirm('Reset all boards and files? Users are kept.')) return;
-  await api('POST', '/admin/reset-database');
-  await syncFromServer();
+  runAdminAction(event.currentTarget, async () => {
+    await api('POST', '/admin/reset-database');
+    await syncFromServer();
+  });
 });
 $('#board-password-input')?.addEventListener('keydown', (event) => {
   if (event.key === 'Enter') {
     event.preventDefault();
     $('#board-password-submit')?.click();
   }
+});
+$('#board-password-modal').addEventListener('close', () => {
+  if ($('#board-password-modal').open) return;
+  if (clipTargetFromHash()?.boardId === boardPasswordBoardId) {
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+  pendingUnlock = null;
+  boardPasswordBoardId = null;
+  $('#board-password-input').value = '';
 });
 $('#board-password-cancel')?.addEventListener('click', () => closeDialog($('#board-password-modal')));
 $('#board-password-submit')?.addEventListener('click', async () => {
@@ -3580,8 +3789,10 @@ $('#board-password-submit')?.addEventListener('click', async () => {
     roomAccessVersion++;
     const index = boards.findIndex(item => item.id === board.id);
     if (index !== -1) boards[index] = board;
+    const linked = clipTargetFromHash()?.boardId === board.id;
+    boardPasswordBoardId = null;
     closeDialog($('#board-password-modal'));
-    selectBoard(board.id);
+    selectBoard(board.id, { clearHash: !linked, scrollToTop: !linked });
   } catch (error) {
     if (pendingUnlock !== attempt) return;
     const box = $('#board-password-error');
@@ -3592,16 +3803,7 @@ $('#board-password-submit')?.addEventListener('click', async () => {
   }
 });
 
-checkSession().then((mode) => {
-  if (mode === 'login') {
-    showLogin();
-    return;
-  }
-  hideLogin();
-  applySessionUi();
-  connectWS();
-  syncFromServer();
-});
+restoreSession();
 
 window.addEventListener('offline', () => {
   stopRealtime();
@@ -3611,6 +3813,7 @@ window.addEventListener('offline', () => {
 });
 
 window.addEventListener('online', () => {
+  if (sessionRetryTimer !== null) return restoreSession();
   updateComposerState();
   connectWS();
   syncFromServer();

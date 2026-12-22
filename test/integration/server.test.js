@@ -118,7 +118,7 @@ async function startApp(t, env = {}) {
         signal: AbortSignal.timeout(500),
       });
       return response.ok;
-    }, `Server did not become healthy\n${app.logs()}`);
+    }, `Server did not become healthy\n${app.logs()}`, 8_000);
   } catch (error) {
     await stopProcess(child, exitPromise, 'SIGKILL');
     await fs.promises.rm(sandbox, { recursive: true, force: true });
@@ -239,10 +239,11 @@ function chunkedUpload(app, chunks, headers = {}) {
 
 /**
  * @param {{ port: number }} app
- * @param {{ authorization?: string, host?: string, origin?: string, pathname?: string, proto?: string }} options
+ * @param {{ authorization?: string, cookie?: string, host?: string, origin?: string, pathname?: string, proto?: string }} options
  */
 function rawWebSocketUpgrade(app, {
   authorization,
+  cookie,
   host = `127.0.0.1:${app.port}`,
   origin,
   pathname = '/ws',
@@ -283,6 +284,7 @@ function rawWebSocketUpgrade(app, {
       if (origin !== undefined) headers.push(`Origin: ${origin}`);
       if (proto) headers.push(`X-Forwarded-Proto: ${proto}`);
       if (authorization) headers.push(`Authorization: ${authorization}`);
+      if (cookie) headers.push(`Cookie: ${cookie}`);
       socket.write(`${headers.join('\r\n')}\r\n\r\n`);
     });
   });
@@ -307,7 +309,7 @@ test('streaming uploads persist exact file and image bytes before acknowledging'
   assert.equal(download.status, 200);
   assert.deepEqual(Buffer.from(await download.arrayBuffer()), fileBody);
   assert.match(download.headers.get('content-disposition'), /^attachment;/);
-  assert.match(download.headers.get('content-disposition'), /filename\*=UTF-8''/);
+  assert.equal(download.headers.get('content-disposition'), "attachment; filename*=UTF-8''wa%C5%BCny%20plik.txt");
 
   const imageResult = await upload(app, PNG_1X1, {
     clipType: 'image',
@@ -928,6 +930,21 @@ test('bulk delete is atomic, respects locks and limits, and reclaims file bytes'
   )).status, 400);
 });
 
+test('manual age cleanup leaves locked room contents intact, including in all-room mode', async t => {
+  const app = await startApp(t, { CLIP_RETENTION_MS: '0' });
+  const room = await jsonRequest(app, '/api/boards', 'POST', { name: 'Locked inbox' });
+  const path = `/api/boards/${room.body.id}`;
+  assert.equal((await jsonRequest(app, `${path}/clips`, 'POST', { type: 'text', content: 'keep' })).status, 200);
+  assert.equal((await jsonRequest(app, path, 'PUT', { locked: true })).status, 200);
+  const olderThan = Date.now();
+  for (const body of [{ boardId: room.body.id, dryRun: true }, { dryRun: false }]) {
+    const result = await jsonRequest(app, '/api/maintenance/cleanup', 'POST', { olderThan, ...body });
+    assert.equal(result.status, 200);
+    assert.equal(result.body.matched.clips, 0);
+  }
+  assert.equal((await request(app, `${path}/clips`)).body.length, 1);
+});
+
 test('maintenance dry-run previews cleanup and execution preserves pinned clips', async (t) => {
   const app = await startApp(t, {
     CLIP_RETENTION_MS: '0',
@@ -1210,6 +1227,24 @@ test('family administration permissions and session revocation', async (t) => {
   const order = { ids: ['default', created.body.id] };
   const note = { type: 'text', content: 'fixture note' };
   assert.equal((await jsonRequest(app, `${room}/clips`, 'POST', note, admin)).status, 200);
+  await t.test('a stale tab cannot read or send under the replacement account', async () => {
+    const headers = { ...member, 'X-Clipboard-User': 'admin' };
+    assert.equal((await request(app, '/api/boards', { headers })).status, 401);
+    assert.equal((await jsonRequest(app, '/api/boards/default/clips', 'POST', note, headers)).status, 401);
+    assert.equal((await upload(app, Buffer.from('never sent'), { headers })).status, 401);
+    assert.equal((await jsonRequest(app, '/api/auth/logout', 'POST', {}, headers)).status, 401);
+    const current = { ...member, 'X-Clipboard-User': user.body.id };
+    const clips = await request(app, '/api/boards/default/clips', { headers: current });
+    assert.equal(clips.status, 200);
+    assert.deepEqual(clips.body, []);
+  });
+  await t.test('realtime reconnect respects the account selected in the requesting tab', async () => {
+    const handshake = userId => rawWebSocketUpgrade(app, {
+      origin: app.url, cookie: member.Cookie, pathname: `/ws?userId=${userId}`,
+    });
+    assert.equal((await handshake('admin')).status, 401);
+    assert.equal((await handshake(user.body.id)).status, 101);
+  });
   await t.test('admin metadata downloads never include credential material', async () => {
     for (const path of ['/api/admin/backup', '/api/export']) {
       const response = await request(app, path, { headers: admin });
@@ -1259,6 +1294,21 @@ test('family administration permissions and session revocation', async (t) => {
     assert.deepEqual(await Promise.all(events), ['closed', 'closed', 'clip-added']);
     assert.equal((await request(app, `${room}/clips`, { headers: member })).status, 401);
   });
+});
+
+test('clearing the shared clipboard notifies clients to discard old clips', async t => {
+  const app = await startApp(t, { AUTH_DISABLED: 'false', DEFAULT_ADMIN_PASSWORD: 'test-secret' });
+  const headers = { Cookie: cookieHeader(await jsonRequest(app, '/api/auth/login', 'POST',
+    { username: 'admin', password: 'test-secret' })) };
+  await jsonRequest(app, '/api/boards/default/clips', 'POST', { type: 'text', content: 'old' }, headers);
+  const socket = new WebSocket(app.url.replace('http:', 'ws:') + '/ws', { origin: app.url, headers });
+  t.after(() => socket.terminate());
+  await once(socket, 'open');
+  const update = once(socket, 'message');
+  const result = await jsonRequest(app, '/api/admin/clear-default-board', 'POST', {}, headers);
+  assert.equal(result.status, 200);
+  const [data] = await update;
+  assert.deepEqual(JSON.parse(data.toString()), { type: 'board-cleared', boardId: 'default' });
 });
 
 test('HTTP sync revisions change only for visible events', async (t) => {

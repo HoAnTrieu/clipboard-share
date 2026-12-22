@@ -36,6 +36,7 @@ const appSource = readFileSync(path.join(publicDirectory, 'app.js'), 'utf8');
  * @typedef {{
  *   method: string,
  *   url: URL,
+ *   headers: Headers,
  *   body?: any,
  * }} ApiCall
  */
@@ -51,6 +52,7 @@ const appSource = readFileSync(path.join(publicDirectory, 'app.js'), 'utf8');
  *   online?: boolean,
  *   iosStandalone?: boolean,
  *   uploadStatus?: number,
+ *   waitForLogin?: boolean,
  * }} BootOptions
  */
 
@@ -138,7 +140,8 @@ async function bootApp(options = {}) {
     /** @type {(() => void) | null} */
     onclose = null;
 
-    constructor() {
+    constructor(url) {
+      this.url = url;
       socket = this;
       sockets.push(this);
       this.readyState = FakeWebSocket.CONNECTING;
@@ -167,7 +170,8 @@ async function bootApp(options = {}) {
       : JSON.stringify({ error: 'Authentication required', code: 'UNAUTHORIZED' });
 
     open() {}
-    setRequestHeader() {}
+    headers = new Headers();
+    setRequestHeader(key, value) { this.headers.set(key, value); }
     getResponseHeader(name) {
       return name.toLowerCase() === 'content-type' ? 'application/json' : null;
     }
@@ -186,7 +190,7 @@ async function bootApp(options = {}) {
     /** @type {any} */
     let body;
     if (typeof init.body === 'string' && init.body) body = JSON.parse(init.body);
-    const call = { method, url: requestUrl, body };
+    const call = { method, url: requestUrl, body, headers: new Headers(init.headers) };
     calls.push(call);
 
     const customResponse = await handleRequest?.(call);
@@ -226,11 +230,15 @@ async function bootApp(options = {}) {
 
   window.eval(highlightSource);
   window.eval(appSource);
-  await waitFor(
-    () => window.document.querySelector('#clips')?.getAttribute('aria-busy') === 'false'
-      && window.document.querySelector('#result-count')?.textContent !== '',
-    'initial board and clip load',
-  );
+  if (options.waitForLogin) {
+    await waitFor(() => window.document.querySelector('#login-screen:not(.hidden)'), 'login screen');
+  } else {
+    await waitFor(
+      () => window.document.querySelector('#clips')?.getAttribute('aria-busy') === 'false'
+        && window.document.querySelector('#result-count')?.textContent !== '',
+      'initial board and clip load',
+    );
+  }
 
   return {
     calls,
@@ -238,6 +246,7 @@ async function bootApp(options = {}) {
     document: window.document,
     receiveMessage: message => socket.onmessage({ data: JSON.stringify(message) }),
     closeSocket: () => socket.serverClose(),
+    socketUrl: () => new URL(socket.url),
     socketCount: () => sockets.length,
     scrollTargets,
     window,
@@ -402,6 +411,58 @@ test('a late upload 401 cannot sign out a new session', async t => {
   assert.ok(app.document.getElementById('login-screen').classList.contains('hidden'));
 });
 
+test('reads and uploads identify the active account when a cookie changes in another tab', async t => {
+  const { app, xhr } = await pendingUpload(t);
+  const read = app.calls.find(call => call.url.pathname === '/api/boards');
+  assert.equal(read.headers.get('X-Clipboard-User'), 'member');
+  assert.equal(xhr.headers.get('X-Clipboard-User'), 'member');
+  assert.equal(app.calls[0].headers.has('X-Clipboard-User'), false);
+  assert.equal(app.socketUrl().searchParams.get('userId'), 'member');
+});
+
+test('a replaced browser session clears drafts and clips before another socket can deliver data', async t => {
+  let replaced = false;
+  const app = await bootApp({
+    clips: [{ id: 'old', type: 'text', content: 'old account', createdAt: Date.now() }],
+    handleRequest: ({ url }) => {
+      if (url.pathname === '/api/auth/me') return jsonResponse({ user: { id: 'old', role: 'admin' } });
+      if (replaced) return jsonResponse({ code: 'SESSION_CHANGED' }, 401);
+    },
+  });
+  t.after(app.close);
+  const doc = app.document;
+  const input = /** @type {HTMLTextAreaElement} */ (doc.getElementById('text-input'));
+  input.value = 'private draft';
+  input.dispatchEvent(new app.window.Event('input'));
+  app.window.dispatchEvent(new app.window.Event('offline'));
+  replaced = true;
+  app.window.dispatchEvent(new app.window.Event('online'));
+  await waitFor(() => doc.querySelector('#login-screen:not(.hidden)'));
+  assert.equal(input.value, '');
+  assert.equal(doc.querySelector('.clip'), null);
+  assert.equal(doc.querySelector('#admin-btn:not(.hidden)'), null);
+});
+
+test('a failed admin operation stays visible in the open dialog and can be retried', async t => {
+  const app = await bootApp({
+    handleRequest: ({ url }) => {
+      if (url.pathname === '/api/auth/me') return jsonResponse({ user: { id: 'admin', role: 'admin' } });
+      if (url.pathname === '/api/admin/users') return jsonResponse([]);
+      if (url.pathname === '/api/admin/clear-default-board') return jsonResponse({ error: 'Service unavailable' }, 503);
+    },
+  });
+  t.after(app.close);
+  app.window.confirm = () => true;
+  const doc = app.document;
+  doc.getElementById('admin-btn').click();
+  /** @type {HTMLElement} */ (doc.querySelector('.admin-tab[data-tab=settings]')).click();
+  const button = /** @type {HTMLButtonElement} */ (doc.getElementById('clear-default-btn'));
+  button.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(doc.querySelector('#admin-modal[open] [role=alert]')?.textContent, 'Service unavailable');
+  assert.equal(button.disabled, false);
+});
+
 test('an upload 401 returns the user to login instead of leaving a failed upload card active', async (t) => {
   const app = await bootApp({
     url: 'https://clipboard.test/',
@@ -438,6 +499,419 @@ test('the initial English page and member session use MyClipboard branding and m
   assert.equal(initial.querySelector('textarea').placeholder, 'Type or paste text here...');
   assert.equal(initial.querySelector('#send-btn').textContent, 'Send');
   assert.equal(initial.querySelector('#tabs').getAttribute('aria-label'), 'Clipboard tabs');
+});
+
+test('drafts follow the signed-in account and logout clears filters and pending input', async t => {
+  const member = { id: 'first', role: 'user' };
+  const admin = { id: 'second', role: 'admin' };
+  const app = await bootApp({
+    handleRequest: ({ url, body }) => {
+      if (url.pathname === '/api/auth/me') return jsonResponse({ user: member });
+      if (url.pathname === '/api/auth/logout') return jsonResponse({ ok: true });
+      if (url.pathname === '/api/auth/login') return jsonResponse({ user: body.username === 'first' ? member : admin });
+    },
+  });
+  t.after(app.close);
+  const doc = app.document;
+  const input = /** @type {HTMLTextAreaElement} */ (doc.getElementById('text-input'));
+  const search = /** @type {HTMLInputElement} */ (doc.getElementById('search-input'));
+  const filter = /** @type {HTMLSelectElement} */ (doc.getElementById('type-filter'));
+  const scope = /** @type {HTMLSelectElement} */ (doc.getElementById('cleanup-scope'));
+  const switchUser = async id => {
+    doc.getElementById('logout-btn').click();
+    await waitFor(() => doc.querySelector('#login-screen:not(.hidden)'));
+    app.window.dispatchEvent(new app.window.Event('beforeunload'));
+    /** @type {HTMLInputElement} */ (doc.getElementById('login-username')).value = id;
+    doc.getElementById('login-form').dispatchEvent(new app.window.Event('submit', { cancelable: true }));
+    await waitFor(() => doc.getElementById('board-tab-default')
+      && doc.getElementById('clips').getAttribute('aria-busy') === 'false');
+  };
+  input.value = 'member draft';
+  input.dispatchEvent(new app.window.Event('input'));
+  search.value = 'secret search';
+  search.dispatchEvent(new app.window.Event('input'));
+  filter.value = 'file';
+  filter.dispatchEvent(new app.window.Event('change'));
+  await switchUser('second');
+  assert.deepEqual([input.value, search.value, filter.value], ['', '', 'all']);
+  assert.equal(scope.options[1].disabled, false);
+  scope.value = 'all';
+  input.value = 'admin draft';
+  input.dispatchEvent(new app.window.Event('input'));
+  await switchUser('first');
+  assert.equal(input.value, 'member draft');
+  assert.equal(scope.value, 'board');
+  assert.equal(scope.options[1].disabled, true);
+});
+
+test('an offline startup retries the session on reconnect without showing private data first', async t => {
+  let offline = true;
+  const app = await bootApp({
+    url: 'https://clipboard.test/?lang=en', waitForLogin: true, online: false,
+    handleRequest: ({ url }) => {
+      if (url.pathname !== '/api/auth/me') return;
+      if (offline) throw new TypeError('Network offline');
+      return jsonResponse({ user: { id: 'first', role: 'user' } });
+    },
+  });
+  t.after(app.close);
+  assert.equal(app.socketCount(), 0);
+  assert.equal(app.document.getElementById('board-tab-default'), null);
+  offline = false;
+  Object.defineProperty(app.window.navigator, 'onLine', { value: true });
+  app.window.dispatchEvent(new app.window.Event('online'));
+  await waitFor(() => app.document.getElementById('board-tab-default'), 'automatic session recovery');
+  assert.equal(app.socketCount(), 1);
+  assert.ok(app.document.querySelector('#login-screen.hidden'));
+});
+
+test('a signed-out browser stays signed out when the network returns', async t => {
+  const app = await bootApp({
+    waitForLogin: true,
+    handleRequest: ({ url }) => url.pathname === '/api/auth/me' ? jsonResponse({ user: null }) : null,
+  });
+  t.after(app.close);
+  app.window.dispatchEvent(new app.window.Event('online'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(app.document.querySelector('#login-screen:not(.hidden)'));
+  assert.equal(app.socketCount(), 0);
+  assert.equal(app.calls.length, 1);
+});
+
+test('the cached app retries a failed session read even if the browser never fires online', async t => {
+  let reachable = false;
+  const app = await bootApp({
+    waitForLogin: true,
+    handleRequest: ({ url }) => {
+      if (url.pathname !== '/api/auth/me') return;
+      if (!reachable) throw new TypeError('Failed to fetch');
+      return jsonResponse({ user: { id: 'member', role: 'user' } });
+    },
+  });
+  t.after(app.close);
+  assert.ok(app.window.navigator.onLine);
+  assert.equal(app.socketCount(), 0);
+  reachable = true;
+  await waitFor(() => app.document.getElementById('board-tab-default'), 'silent network recovery', 3500);
+  assert.equal(app.socketCount(), 1);
+  assert.ok(app.document.querySelector('#login-screen.hidden'));
+});
+
+test('a member cleanup request always applies to the current room', async t => {
+  const app = await bootApp({
+    handleRequest: ({ url }) => {
+      if (url.pathname === '/api/auth/me') return jsonResponse({ user: { id: 'member', role: 'user' } });
+      if (url.pathname === '/api/status') return jsonResponse({ storage: {} });
+      if (url.pathname === '/api/maintenance/cleanup') return jsonResponse({ matched: { clips: 0 } });
+    },
+  });
+  t.after(app.close);
+  app.document.getElementById('storage-btn').click();
+  const scope = /** @type {HTMLSelectElement} */ (app.document.getElementById('cleanup-scope'));
+  assert.equal(scope.options[1].disabled, true);
+  scope.value = 'all';
+  app.document.getElementById('cleanup-preview').click();
+  const call = app.calls.find(c => c.url.pathname === '/api/maintenance/cleanup');
+  assert.equal(call.body.boardId, 'default');
+});
+
+test('a late text send cannot populate the next account or erase its draft', async t => {
+  const pending = createDeferred();
+  const app = await bootApp({
+    handleRequest: async ({ method, url }) => {
+      if (url.pathname === '/api/auth/me') return jsonResponse({ user: { id: 'first', role: 'user' } });
+      if (url.pathname === '/api/auth/logout') return jsonResponse({ ok: true });
+      if (url.pathname === '/api/auth/login') return jsonResponse({ user: { id: 'second', role: 'user' } });
+      if (method === 'POST' && url.pathname.endsWith('/clips')) {
+        await pending.promise;
+        return jsonResponse({ id: 'late', type: 'text', content: 'same draft', createdAt: Date.now() });
+      }
+    },
+  });
+  t.after(app.close);
+  const doc = app.document;
+  const input = /** @type {HTMLTextAreaElement} */ (doc.getElementById('text-input'));
+  input.value = 'same draft';
+  input.dispatchEvent(new app.window.Event('input'));
+  doc.getElementById('send-btn').click();
+  await waitFor(() => app.calls.some(c => c.method === 'POST' && c.url.pathname.endsWith('/clips')));
+  doc.getElementById('logout-btn').click();
+  await waitFor(() => doc.querySelector('#login-screen:not(.hidden)'));
+  doc.getElementById('login-form').dispatchEvent(new app.window.Event('submit', { cancelable: true }));
+  await waitFor(() => doc.getElementById('board-tab-default')
+    && doc.getElementById('clips').getAttribute('aria-busy') === 'false');
+  input.value = 'same draft';
+  input.dispatchEvent(new app.window.Event('input'));
+  pending.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(input.value, 'same draft');
+  assert.equal(doc.querySelector('[data-id=late]'), null);
+});
+
+test('an unlock broadcast restores clip controls without clearing the room password grant', async t => {
+  const room = { id: 'family', name: 'Family', hasPassword: true };
+  const app = await bootApp({
+    boards: [{ ...room, unlocked: true }],
+    clips: [{ id: 'note', type: 'text', content: 'shared', createdAt: Date.now() }],
+  });
+  t.after(app.close);
+  const doc = app.document;
+  doc.getElementById('selection-toggle').click();
+  doc.getElementById('select-all-visible').click();
+  app.receiveMessage({ type: 'board-updated', board: { ...room, locked: true } });
+  assert.equal(doc.querySelector('[data-action=pin]'), null);
+  assert.ok(doc.getElementById('selection-toolbar').hidden);
+  app.receiveMessage({ type: 'board-updated', board: room });
+  assert.ok(doc.querySelector('[data-action=pin]'));
+  assert.equal(doc.querySelector('#board-tab-family .tab-state'), null);
+});
+
+test('editing text survives a new clip and a background refresh but stops on lock', async t => {
+  const clip = { id: 'note', type: 'text', content: 'original', createdAt: Date.now() };
+  const app = await bootApp({ url: 'https://clipboard.test/', clips: [clip] });
+  t.after(app.close);
+  const doc = app.document;
+  const edit = Array.from(doc.querySelectorAll('#clips button')).find(b => b.textContent === 'Edit');
+  /** @type {HTMLButtonElement} */ (edit).click();
+  const editor = /** @type {HTMLTextAreaElement} */ (doc.querySelector('.clip-editor'));
+  editor.focus();
+  editor.value = 'work in progress';
+  editor.setSelectionRange(2, 6);
+  app.receiveMessage({ type: 'clip-added', boardId: 'default', clip: { ...clip, id: 'another', content: 'second' } });
+  assert.equal(doc.activeElement, editor);
+  assert.equal(editor.selectionStart, 2);
+  assert.match(doc.getElementById('clips').textContent, /second/);
+  app.window.dispatchEvent(new app.window.Event('online'));
+  await waitFor(() => doc.querySelectorAll('#clips .clip').length === 1);
+  assert.equal(doc.activeElement, editor);
+  assert.equal(editor.value, 'work in progress');
+  app.receiveMessage({ type: 'board-updated', board: { id: 'default', name: 'Clipboard', locked: true } });
+  assert.equal(doc.querySelector('.clip-editor'), null);
+});
+
+test('a refresh keeps the loaded page containing an unsaved edit', async t => {
+  const first = { id: 'first', type: 'text', content: 'first', createdAt: 2 };
+  const last = { id: 'last', type: 'text', content: 'last', createdAt: 1 };
+  const app = await bootApp({
+    url: 'https://clipboard.test/',
+    handleRequest: ({ url }) => {
+      if (!url.pathname.endsWith('/clips')) return;
+      return jsonResponse(url.searchParams.has('cursor')
+        ? { items: [last], total: 2, nextCursor: null }
+        : { items: [first], total: 2, nextCursor: 'more' });
+    },
+  });
+  t.after(app.close);
+  const doc = app.document;
+  doc.getElementById('load-more').click();
+  await waitFor(() => doc.querySelector('[data-id=last]'));
+  const edit = Array.from(doc.querySelectorAll('[data-id=last] button')).find(b => b.textContent === 'Edit');
+  /** @type {HTMLButtonElement} */ (edit).click();
+  const editor = /** @type {HTMLTextAreaElement} */ (doc.querySelector('.clip-editor'));
+  editor.value = 'editing later page';
+  app.window.dispatchEvent(new app.window.Event('online'));
+  await waitFor(() => app.calls.filter(c => c.url.pathname.endsWith('/clips')).length > 2
+    && doc.getElementById('clips').getAttribute('aria-busy') === 'false');
+  assert.equal(doc.querySelector('.clip-editor'), editor);
+  editor.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Escape' }));
+  assert.equal(doc.querySelector('.clip-editor'), null);
+  assert.equal(doc.querySelector('[data-id=last] pre').textContent, 'last');
+});
+
+test('a background refresh leaves a private link password entry intact', async t => {
+  const app = await bootApp({
+    url: 'https://clipboard.test/#clip=family:note',
+    boards: [{ id: 'default', name: 'Clipboard' }, { id: 'family', name: 'Family', hasPassword: true }],
+  });
+  t.after(app.close);
+  await waitFor(() => app.document.querySelector('#board-password-modal[open]'));
+  const field = /** @type {HTMLInputElement} */ (app.document.getElementById('board-password-input'));
+  field.value = 'typing';
+  app.window.dispatchEvent(new app.window.Event('online'));
+  await waitFor(() => app.calls.filter(c => c.url.pathname.endsWith('/clips')).length === 2);
+  await new Promise(resolve => app.window.requestAnimationFrame(resolve));
+  assert.equal(field.value, 'typing');
+});
+
+test('a private clip link keeps its target through the room password dialog', async t => {
+  const room = { id: 'family', name: 'Family', hasPassword: true, unlocked: false };
+  const app = await bootApp({
+    url: 'https://clipboard.test/?lang=en#clip=family:note',
+    boards: [{ id: 'default', name: 'Clipboard' }, room],
+    handleRequest: ({ url }) => {
+      if (url.pathname.endsWith('/unlock')) return jsonResponse({ ...room, unlocked: true });
+      if (url.pathname === '/api/boards/family/clips') return jsonResponse({
+        items: [{ id: 'note', type: 'text', content: 'target', createdAt: Date.now() }], total: 1,
+      });
+    },
+  });
+  t.after(app.close);
+  const doc = app.document;
+  await waitFor(() => doc.querySelector('#board-password-modal[open]'));
+  assert.doesNotMatch(doc.getElementById('clips').textContent, /target/);
+  doc.getElementById('board-password-submit').click();
+  await waitFor(() => doc.querySelector('li[data-id=note]'));
+  assert.equal(app.window.location.hash, '#clip=family:note');
+  await waitFor(() => doc.activeElement?.getAttribute('data-id') === 'note');
+});
+
+test('cancelling a private link stops later synchronizations from reopening the dialog', async t => {
+  const app = await bootApp({
+    url: 'https://clipboard.test/?lang=en#clip=family:note',
+    boards: [{ id: 'default', name: 'Clipboard' }, { id: 'family', name: 'Family', hasPassword: true }],
+  });
+  t.after(app.close);
+  await waitFor(() => app.document.querySelector('#board-password-modal[open]'));
+  app.document.getElementById('board-password-cancel').click();
+  await new Promise(resolve => app.window.requestAnimationFrame(resolve));
+  app.window.dispatchEvent(new app.window.Event('online'));
+  await waitFor(() => app.calls.filter(c => c.url.pathname.endsWith('/clips')).length === 2);
+  assert.equal(app.window.location.hash, '');
+  assert.equal(app.document.querySelector('#board-password-modal[open]'), null);
+});
+
+test('an open media preview survives unrelated realtime messages and refreshes', async t => {
+  const media = { id: 'song', type: 'file', originalName: 'song.wav', fileUrl: '/api/files/sound', createdAt: Date.now() };
+  const app = await bootApp({ clips: [media] });
+  t.after(app.close);
+  const doc = app.document;
+  /** @type {HTMLButtonElement} */ (doc.querySelector('.media-load-button')).click();
+  const player = doc.querySelector('audio');
+  assert.ok(player);
+  app.receiveMessage({ type: 'clip-added', boardId: 'default',
+    clip: { id: 'new', type: 'text', content: 'a new text', createdAt: Date.now() + 1 } });
+  assert.equal(doc.querySelector('audio'), player);
+  app.window.dispatchEvent(new app.window.Event('online'));
+  await waitFor(() => doc.querySelectorAll('#clips .clip').length === 1);
+  assert.equal(doc.querySelector('audio'), player);
+});
+
+test('clearing the shared clipboard removes its clips from another browser immediately', async t => {
+  const app = await bootApp({ clips: [{ id: 'note', type: 'text', content: 'discard me', createdAt: Date.now() }] });
+  t.after(app.close);
+  app.receiveMessage({ type: 'board-cleared', boardId: 'default' });
+  assert.equal(app.document.querySelector('#clips .clip'), null);
+  assert.ok(app.document.querySelector('#clips .empty-state'));
+});
+
+test('a delayed read cannot resurrect a cleared clip or keep its share open', async t => {
+  const note = { id: 'note', type: 'text', content: 'discard me', createdAt: Date.now() };
+  const read = createDeferred();
+  let delay = false;
+  const app = await bootApp({ clips: [note], handleRequest: async ({ url }) => {
+    if (delay && url.pathname.endsWith('/clips')) {
+      await read.promise;
+      return jsonResponse({ items: [note], total: 1 });
+    }
+  } });
+  t.after(app.close);
+  const doc = app.document;
+  /** @type {HTMLButtonElement} */ (doc.querySelector('#clips [data-action=share]')).click();
+  delay = true;
+  app.window.dispatchEvent(new app.window.Event('online'));
+  await waitFor(() => doc.getElementById('clips').getAttribute('aria-busy') === 'true');
+  app.receiveMessage({ type: 'board-cleared', boardId: 'default' });
+  app.receiveMessage({ type: 'clip-added', boardId: 'default', clip: { ...note, id: 'second', content: 'new' } });
+  read.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(doc.querySelector('#share-modal[open]'), null);
+  assert.equal(doc.querySelector('[data-id=note]'), null);
+  assert.ok(doc.querySelector('[data-id=second]'));
+});
+
+test('deleting an individual clip closes the share dialog on another browser', async t => {
+  const app = await bootApp({ clips: [{ id: 'note', type: 'text', content: 'old', createdAt: Date.now() }] });
+  t.after(app.close);
+  const doc = app.document;
+  /** @type {HTMLButtonElement} */ (doc.querySelector('#clips [data-action=share]')).click();
+  app.receiveMessage({ type: 'clip-deleted', boardId: 'default', clipId: 'note' });
+  assert.equal(doc.querySelector('#share-modal[open]'), null);
+});
+
+test('a removed room cannot be selected by an in-flight password reply', async t => {
+  const room = { id: 'family', name: 'Family', hasPassword: true };
+  const wait = createDeferred();
+  const app = await bootApp({
+    boards: [{ id: 'default', name: 'Clipboard' }, room],
+    handleRequest: async ({ url }) => {
+      if (!url.pathname.endsWith('/unlock')) return;
+      await wait.promise;
+      return jsonResponse({ ...room, unlocked: true });
+    },
+  });
+  t.after(app.close);
+  const doc = app.document;
+  doc.getElementById('board-tab-family').click();
+  doc.getElementById('board-password-submit').click();
+  app.receiveMessage({ type: 'board-deleted', boardId: room.id });
+  wait.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(doc.querySelector('#board-password-modal[open]'), null);
+  assert.ok(doc.getElementById('board-tab-default').classList.contains('active'));
+  assert.equal(app.calls.some(call => call.url.pathname === '/api/boards/family/clips'), false);
+});
+
+test('clearing the shared tab from a private room preserves the active room and its results', async t => {
+  const app = await bootApp({
+    boards: [{ id: 'default', name: 'Clipboard' }, { id: 'family', name: 'Family' }],
+    handleRequest: ({ url }) => {
+      if (url.pathname === '/api/auth/me') return jsonResponse({ user: { id: 'owner', role: 'admin' } });
+      if (url.pathname === '/api/admin/clear-default-board') return jsonResponse({ ok: true });
+      if (url.pathname === '/api/boards/family/clips') return jsonResponse({
+        items: [{ id: 'private', type: 'text', content: 'private note', createdAt: Date.now() }], total: 1,
+      });
+    },
+  });
+  t.after(app.close);
+  const doc = app.document;
+  app.window.confirm = () => true;
+  doc.getElementById('board-tab-family').click();
+  await waitFor(() => doc.querySelector('[data-id=private]'));
+  doc.getElementById('clear-default-btn').click();
+  await new Promise(resolve => setImmediate(resolve));
+  app.receiveMessage({ type: 'board-cleared', boardId: 'default' });
+  app.receiveMessage({ type: 'clip-added', boardId: 'family',
+    clip: { id: 'second', type: 'text', content: 'more', createdAt: Date.now() } });
+  assert.equal(doc.querySelectorAll('#clips li.clip').length, 2);
+  assert.ok(doc.querySelector('[data-id=private]'));
+});
+
+test('removing a room closes its share even when the room disappeared during fallback', async t => {
+  const boards = [{ id: 'default', name: 'Clipboard' }, { id: 'family', name: 'Family' }];
+  const app = await bootApp({ boards, handleRequest: ({ url }) => {
+    if (url.pathname === '/api/boards/family/clips') return jsonResponse({
+      items: [{ id: 'private', type: 'text', content: 'private note', createdAt: Date.now() }], total: 1,
+    });
+  } });
+  t.after(app.close);
+  const doc = app.document;
+  doc.getElementById('board-tab-family').click();
+  await waitFor(() => doc.querySelector('#clips [data-action=share]'));
+  /** @type {HTMLButtonElement} */ (doc.querySelector('#clips [data-action=share]')).click();
+  boards.pop();
+  app.window.dispatchEvent(new app.window.Event('online'));
+  await waitFor(() => !doc.getElementById('board-tab-family'));
+  assert.equal(doc.querySelector('#share-modal[open]'), null);
+  assert.equal(doc.querySelector('[data-id=private]'), null);
+});
+
+test('a database reset closes private shares and removes stale tabs on other devices', async t => {
+  const boards = [{ id: 'default', name: 'Clipboard' }, { id: 'family', name: 'Family' }];
+  const clips = [{ id: 'note', type: 'text', content: 'private note', createdAt: Date.now() }];
+  const app = await bootApp({ boards, clips });
+  t.after(app.close);
+  const doc = app.document;
+  doc.getElementById('board-tab-family').click();
+  await waitFor(() => doc.querySelector('#clips [data-action=share]'));
+  /** @type {HTMLButtonElement} */ (doc.querySelector('#clips [data-action=share]')).click();
+  assert.ok(doc.querySelector('#share-modal[open]'));
+  boards.pop();
+  clips.pop();
+  app.receiveMessage({ type: 'db-reset' });
+  assert.equal(doc.querySelector('#share-modal[open]'), null);
+  assert.doesNotMatch(doc.getElementById('clips').textContent, /private note/);
+  await waitFor(() => !doc.getElementById('board-tab-family'));
+  assert.equal(doc.getElementById('board-tab-default').getAttribute('aria-selected'), 'true');
 });
 
 test('room revocation hides private clips immediately even with delayed and failed reads', async (t) => {
@@ -752,6 +1226,57 @@ test('theme toggle accessible name includes its visible state', async (t) => {
     assert.match(toggle.getAttribute('aria-label') || '', new RegExp(`${visibleState}$`));
     toggle.click();
   }
+});
+
+test('changing cleanup scope invalidates a preview that has not arrived yet', async t => {
+  const gate = createDeferred();
+  const app = await bootApp({
+    handleRequest: async ({ url }) => {
+      if (url.pathname === '/api/auth/me') return jsonResponse({ user: { id: 'admin', role: 'admin' } });
+      if (url.pathname === '/api/status') return jsonResponse({ storage: {} });
+      if (url.pathname === '/api/maintenance/cleanup') {
+        await gate.promise;
+        return jsonResponse({ dryRun: true, matched: { clips: 5 } });
+      }
+    },
+  });
+  t.after(app.close);
+  const doc = app.document;
+  doc.getElementById('storage-btn').click();
+  const scope = /** @type {HTMLSelectElement} */ (doc.getElementById('cleanup-scope'));
+  scope.value = 'all';
+  const preview = /** @type {HTMLButtonElement} */ (doc.getElementById('cleanup-preview'));
+  preview.click();
+  await waitFor(() => app.calls.some(call => call.url.pathname === '/api/maintenance/cleanup'));
+  scope.value = 'board';
+  scope.dispatchEvent(new app.window.Event('change'));
+  gate.resolve();
+  await waitFor(() => !preview.disabled);
+  assert.ok(doc.getElementById('cleanup-confirm').hidden);
+  assert.equal(doc.getElementById('cleanup-result').textContent, '');
+});
+
+test('a new cleanup preview can be confirmed after a previous cleanup succeeded', async t => {
+  const app = await bootApp({
+    handleRequest: ({ url, body }) => {
+      if (url.pathname === '/api/status') return jsonResponse({ storage: {} });
+      if (url.pathname === '/api/maintenance/cleanup') {
+        return jsonResponse(body.dryRun ? { matched: { clips: 2 } } : { deleted: { clips: 2 } });
+      }
+    },
+  });
+  t.after(app.close);
+  app.window.confirm = () => true;
+  const doc = app.document;
+  const confirm = /** @type {HTMLButtonElement} */ (doc.getElementById('cleanup-confirm'));
+  doc.getElementById('storage-btn').click();
+  doc.getElementById('cleanup-preview').click();
+  await waitFor(() => !confirm.hidden);
+  confirm.click();
+  await waitFor(() => confirm.hidden);
+  doc.getElementById('cleanup-preview').click();
+  await waitFor(() => !confirm.hidden);
+  assert.equal(confirm.disabled, false);
 });
 
 test('storage dialog focuses its title while the status request is pending', async (t) => {
