@@ -222,10 +222,10 @@ function safeRequestUrl(req) {
   }
 }
 
-function safeHostHeader(value) {
+function safeHostHeader(value, protocol = 'http') {
   if (typeof value !== 'string' || !value || value.length > 255 || /[\0-\x20\x7f]/.test(value)) return null;
   try {
-    const parsed = new URL(`http://${value}`);
+    const parsed = new URL(`${protocol}://${value}`);
     if (parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash) return null;
     return parsed.host;
   } catch {
@@ -593,8 +593,16 @@ function boolEnv(value, fallback) {
   return fallback;
 }
 
+// Only recognize an HTTPS upgrade of the exact public Host. Never derive
+// the allowed host, client IP or general proxy trust from forwarded headers.
+function sameHostHttpsProxy(req) {
+  if (req.headers['x-forwarded-proto']?.toLowerCase() !== 'https') return false;
+  const host = safeHostHeader(req.headers.host, 'https');
+  return !!host && req.headers.origin === `https://${host}`;
+}
+
 function shouldUseSecureCookie(req) {
-  return boolEnv(AUTH_COOKIE_SECURE, !!req.secure);
+  return boolEnv(AUTH_COOKIE_SECURE, !!req.secure || sameHostHttpsProxy(req));
 }
 
 function authCookieHeader(req) {
@@ -2363,14 +2371,14 @@ function websocketOriginAllowed(req) {
   }
 
   if (CONFIGURED_PUBLIC_ORIGINS.size) return CONFIGURED_PUBLIC_ORIGINS.has(origin);
+  if (sameHostHttpsProxy(req)) return true;
 
-  const host = safeHostHeader(req.headers.host);
-  if (!host) return false;
   const forwardedProto = TRUST_PROXY !== false && typeof req.headers['x-forwarded-proto'] === 'string'
     ? req.headers['x-forwarded-proto'].split(',')[0].trim().toLowerCase()
     : '';
   const protocol = forwardedProto === 'https' || req.socket.encrypted ? 'https' : 'http';
-  return origin === `${protocol}://${host}`;
+  const host = safeHostHeader(req.headers.host, protocol);
+  return !!host && origin === `${protocol}://${host}`;
 }
 
 server.on('upgrade', (req, socket, head) => {
