@@ -23,7 +23,7 @@ services:
       interval: 30s
       retries: 5
       start_period: 15s
-    image: hoantrieu/clipboard-share:latest
+    image: hoantrieu/clipboard-share:2.0.1
     labels:
       icon: https://cdn-icons-png.flaticon.com/512/2863/2863547.png
     ports:
