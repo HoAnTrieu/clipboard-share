@@ -1,0 +1,1107 @@
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const { JSDOM } = require('jsdom');
+
+const publicDirectory = path.join(__dirname, '..', 'public');
+const htmlSource = readFileSync(path.join(publicDirectory, 'index.html'), 'utf8');
+const highlightSource = readFileSync(path.join(publicDirectory, 'highlight.js'), 'utf8');
+const appSource = readFileSync(path.join(publicDirectory, 'app.js'), 'utf8');
+
+/**
+ * @typedef {{
+ *   id: string,
+ *   name: string,
+ *   createdAt?: number,
+ *   locked?: boolean,
+ *   hasPassword?: boolean,
+ *   unlocked?: boolean,
+ *   expiresAt?: number,
+ * }} TestBoard
+ */
+
+/**
+ * @typedef {{
+ *   id: string,
+ *   type: string,
+ *   content?: string,
+ *   createdAt?: number,
+ *   expiresAt?: number,
+ *   [key: string]: any,
+ * }} TestClip
+ */
+
+/**
+ * @typedef {{
+ *   method: string,
+ *   url: URL,
+ *   body?: any,
+ * }} ApiCall
+ */
+
+/** @typedef {(call: ApiCall) => Response | null | undefined | Promise<Response | null | undefined>} RequestHandler */
+
+/**
+ * @typedef {{
+ *   url?: string,
+ *   boards?: TestBoard[],
+ *   clips?: TestClip[],
+ *   handleRequest?: RequestHandler,
+ *   online?: boolean,
+ *   iosStandalone?: boolean,
+ * }} BootOptions
+ */
+
+function jsonResponse(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+function createDeferred() {
+  /** @type {() => void} */
+  let resolve = () => {};
+  /** @type {Promise<void>} */
+  const promise = new Promise((resolvePromise) => {
+    resolve = resolvePromise;
+  });
+  return { promise, resolve };
+}
+
+async function waitFor(predicate, message = 'condition', timeout = 2500) {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < timeout) {
+    if (predicate()) return;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  throw new Error(`Timed out waiting for ${message}`);
+}
+
+/** @param {BootOptions} [options] */
+async function bootApp(options = {}) {
+  const {
+    url = 'https://wklejka.test/?lang=pl',
+    boards = [{ id: 'default', name: 'Schowek', createdAt: Date.now() - 60_000 }],
+    clips = [],
+    handleRequest,
+    online = true,
+  } = options;
+  const dom = new JSDOM(htmlSource, {
+    pretendToBeVisual: true,
+    runScripts: 'outside-only',
+    url,
+  });
+  const { window } = dom;
+  if (options.iosStandalone) {
+    Object.defineProperty(window.navigator, 'standalone', { value: true });
+    // Use the same File implementation as the blobs returned by Node's fetch.
+    window.File = File;
+  }
+  const calls = [];
+  const scrollTargets = [];
+
+  Object.defineProperty(window.navigator, 'onLine', {
+    configurable: true,
+    value: online,
+  });
+
+  window.matchMedia = query => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addListener() {},
+    removeListener() {},
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent() { return false; },
+  });
+  Object.defineProperty(window, 'CSS', {
+    configurable: true,
+    value: { escape: value => String(value).replace(/["\\]/g, '\\$&') },
+  });
+  window.HTMLElement.prototype.scrollIntoView = function (options) {
+    scrollTargets.push({ element: this, options });
+  };
+
+  let socket;
+  class FakeWebSocket {
+    static CONNECTING = 0;
+    static OPEN = 1;
+    static CLOSING = 2;
+    static CLOSED = 3;
+
+    constructor() {
+      socket = this;
+      this.readyState = FakeWebSocket.CONNECTING;
+    }
+
+    close() {
+      this.readyState = FakeWebSocket.CLOSED;
+    }
+  }
+  window.WebSocket = /** @type {any} */ (FakeWebSocket);
+
+  window.fetch = async (input, init = {}) => {
+    const requestUrl = new URL(String(input), window.location.href);
+    const method = String(init.method || 'GET').toUpperCase();
+    /** @type {any} */
+    let body;
+    if (typeof init.body === 'string' && init.body) body = JSON.parse(init.body);
+    const call = { method, url: requestUrl, body };
+    calls.push(call);
+
+    const customResponse = await handleRequest?.(call);
+    if (customResponse) return customResponse;
+
+    if (method === 'GET' && requestUrl.pathname === '/api/boards') {
+      return jsonResponse(boards);
+    }
+    if (method === 'GET' && /^\/api\/boards\/[^/]+\/clips$/.test(requestUrl.pathname)) {
+      return jsonResponse({ items: clips, total: clips.length, nextCursor: null });
+    }
+    if (method === 'PUT' && /^\/api\/boards\/[^/]+\/clips\/[^/]+$/.test(requestUrl.pathname)) {
+      const clipId = decodeURIComponent(requestUrl.pathname.split('/').at(-1));
+      const current = clips.find(clip => clip.id === clipId) || { id: clipId, type: 'text', content: '' };
+      const updated = { ...current, updatedAt: Date.now() };
+      if (body?.expiresIn) updated.expiresAt = Date.now() + body.expiresIn;
+      if (body?.expiresAt === null) delete updated.expiresAt;
+      return jsonResponse(updated);
+    }
+    if (method === 'POST' && /^\/api\/boards\/[^/]+\/clips$/.test(requestUrl.pathname)) {
+      return jsonResponse({
+        id: `created-${calls.length}`,
+        type: body?.type,
+        content: body?.content,
+        createdAt: Date.now(),
+      });
+    }
+    if (method === 'POST' && requestUrl.pathname === '/api/boards') {
+      return jsonResponse({
+        id: `board-${calls.length}`,
+        name: body?.name,
+        createdAt: Date.now(),
+      });
+    }
+    return jsonResponse({ error: `Unexpected request: ${method} ${requestUrl.pathname}` }, 404);
+  };
+
+  window.eval(highlightSource);
+  window.eval(appSource);
+  await waitFor(
+    () => window.document.querySelector('#clips')?.getAttribute('aria-busy') === 'false'
+      && window.document.querySelector('#result-count')?.textContent !== '',
+    'initial board and clip load',
+  );
+
+  return {
+    calls,
+    close: () => dom.window.close(),
+    document: window.document,
+    receiveMessage: message => socket.onmessage({ data: JSON.stringify(message) }),
+    scrollTargets,
+    window,
+  };
+}
+
+test('the initial English page and member session use MyClipboard branding and member controls', async (t) => {
+  const app = await bootApp({
+    url: 'https://clipboard.test/',
+    handleRequest: async ({ url }) => url.pathname === '/api/auth/me'
+      ? jsonResponse({ user: { id: 'family', username: 'family', role: 'user' } }) : null,
+  });
+  t.after(app.close);
+  app.receiveMessage({ type: 'clip-added', boardId: 'default', clip: {
+    id: 'note', type: 'text', content: 'hello', createdAt: Date.now(),
+  } });
+  assert.equal(app.document.title, 'MyClipboard');
+  assert.equal(app.document.getElementById('board-tab-default').draggable, false);
+  assert.equal(app.document.getElementById('storage-export').hidden, true);
+  const initial = new JSDOM(htmlSource).window.document;
+  assert.equal(initial.querySelector('textarea').placeholder, 'Type or paste text here...');
+  assert.equal(initial.querySelector('#send-btn').textContent, 'Send');
+  assert.equal(initial.querySelector('#tabs').getAttribute('aria-label'), 'Clipboard tabs');
+});
+
+test('room revocation hides private clips immediately even with delayed and failed reads', async (t) => {
+  const room = { id: 'private', name: 'Private', hasPassword: true, unlocked: true };
+  const pending = createDeferred();
+  let delayReads = false;
+  const app = await bootApp({
+    boards: [{ id: 'default', name: 'Clipboard' }, room],
+    handleRequest: async ({ url }) => {
+      if (url.pathname === '/api/boards/private/clips') {
+        if (delayReads) await pending.promise;
+        return jsonResponse({
+          items: [{ id: 'secret', type: 'text', content: 'private note', createdAt: Date.now() }],
+          total: 1, nextCursor: null,
+        });
+      }
+      if (delayReads) return jsonResponse({ error: 'Unavailable' }, 503);
+    },
+  });
+  t.after(app.close);
+  const doc = app.document;
+  const clips = doc.querySelector('#clips');
+  doc.getElementById('board-tab-private').click();
+  await waitFor(() => clips.textContent.includes('private note'));
+  const update = { type: 'board-updated', board: { ...room, name: 'Renamed', unlocked: false } };
+  app.receiveMessage({ ...update, unlocksRevoked: false });
+  assert.equal(doc.querySelector('#board-heading').textContent, 'Renamed');
+  assert.equal(doc.querySelector('#board-tab-private .tab-state'), null);
+  assert.match(clips.textContent, /private note/);
+
+  delayReads = true;
+  app.receiveMessage({ type: 'clip-updated', boardId: room.id,
+    clip: { id: 'secret', type: 'text', content: 'private note', createdAt: Date.now() } });
+  await waitFor(() => clips.getAttribute('aria-busy') === 'true');
+  /** @type {HTMLButtonElement} */ (doc.querySelector('[data-action="share"]')).click();
+  assert.ok(doc.querySelector('#share-modal[open]'));
+  app.receiveMessage({ ...update, unlocksRevoked: true });
+  pending.resolve();
+  assert.doesNotMatch(clips.textContent, /private note/);
+  assert.equal(doc.querySelector('#share-modal[open]'), null);
+  assert.ok(doc.querySelector('#board-tab-private .tab-state'));
+  await waitFor(() => clips.getAttribute('aria-busy') === 'false');
+  assert.doesNotMatch(clips.textContent, /private note/);
+});
+
+test('an unlock reply from before rotation cannot reopen a revoked room', async (t) => {
+  const room = { id: 'family', name: 'Family', hasPassword: true, unlocked: false };
+  const pending = createDeferred();
+  const app = await bootApp({
+    boards: [{ id: 'default', name: 'Clipboard' }, room],
+    async handleRequest({ url }) {
+      if (url.pathname === '/api/boards/family/unlock') {
+        await pending.promise;
+        return jsonResponse({ ...room, unlocked: true });
+      }
+    },
+  });
+  t.after(app.close);
+  const doc = app.document;
+  doc.getElementById('board-tab-family').click();
+  doc.getElementById('board-password-submit').click();
+  await waitFor(() => app.calls.some(call => call.url.pathname.endsWith('/unlock')));
+  app.receiveMessage({ type: 'board-updated', board: room, unlocksRevoked: true });
+  pending.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(doc.querySelector('#board-tab-family .tab-state'));
+  assert.equal(doc.querySelector('.tab.active').getAttribute('data-board-id'), 'default');
+});
+
+test('when a rotation was missed, resume sync hides clips before loading shared content', async (t) => {
+  const room = { id: 'family', name: 'Family', hasPassword: true, unlocked: true };
+  const app = await bootApp({
+    boards: [{ id: 'default', name: 'Clipboard' }, room],
+    async handleRequest({ url }) {
+      if (url.pathname === '/api/boards/family/clips') {
+        return jsonResponse({ items: [{ id: 'note', type: 'text', content: 'private note', createdAt: Date.now() }], total: 1 });
+      }
+    },
+  });
+  t.after(app.close);
+  const doc = app.document;
+  doc.getElementById('board-tab-family').click();
+  await waitFor(() => doc.querySelector('#clips').textContent.includes('private note'));
+  room.unlocked = false;
+  app.window.dispatchEvent(new app.window.Event('online'));
+  await waitFor(() => doc.querySelector('#board-password-modal[open]'));
+  assert.doesNotMatch(doc.querySelector('#clips').textContent, /private note/);
+  assert.equal(app.calls.filter(call => call.url.pathname === '/api/boards/default/clips').length, 2);
+});
+
+test('relative clip time shows the exact local creation time on hover', async (t) => {
+  const createdAt = new Date(Date.now() - 2 * 86_400_000);
+  const app = await bootApp({
+    clips: [{ id: 'note', type: 'text', content: 'Note', createdAt: createdAt.getTime() }],
+  });
+  t.after(app.close);
+
+  const time = app.document.querySelector('.clip-header time');
+  assert.ok(time);
+  assert.equal(time.textContent, '2 dn. temu');
+  assert.equal(time.getAttribute('title'), createdAt.toLocaleString('pl', { dateStyle: 'long', timeStyle: 'medium' }));
+});
+
+test('clip expiry requires an explicit new deadline', async (t) => {
+  const clip = {
+    id: 'expiring',
+    type: 'text',
+    content: 'Temporary note',
+    createdAt: Date.now() - 60_000,
+    expiresAt: Date.now() + 7 * 86_400_000,
+  };
+  const app = await bootApp({ clips: [clip] });
+  t.after(app.close);
+
+  const expiryButton = /** @type {HTMLButtonElement} */ (
+    app.document.querySelector('button[data-action="expiry"]')
+  );
+  assert.ok(expiryButton);
+  expiryButton.click();
+
+  const select = /** @type {HTMLSelectElement} */ (app.document.querySelector('#clip-expiry-value'));
+  const save = /** @type {HTMLButtonElement} */ (app.document.querySelector('#clip-expiry-save'));
+  assert.ok(select);
+  assert.ok(save);
+  assert.equal(select.value, 'unchanged');
+  assert.equal(save.disabled, true);
+  assert.equal(app.calls.filter(call => call.method === 'PUT').length, 0);
+
+  select.value = '86400000';
+  select.dispatchEvent(new app.window.Event('change', { bubbles: true }));
+  assert.equal(save.disabled, false);
+  save.click();
+
+  await waitFor(
+    () => app.calls.some(call => call.method === 'PUT'),
+    'expiry update request',
+  );
+  const update = app.calls.find(call => call.method === 'PUT');
+  assert.deepEqual(update.body, { expiresIn: 86_400_000 });
+  await waitFor(
+    () => !app.document.querySelector('#clip-expiry-modal')?.hasAttribute('open'),
+    'expiry dialog close',
+  );
+  await new Promise(resolve => app.window.requestAnimationFrame(() => resolve(undefined)));
+  assert.equal(app.document.activeElement, app.document.querySelector('button[data-action="expiry"]'));
+});
+
+test('repeated keyboard submission creates one in-flight clip per board', async (t) => {
+  for (const modifier of ['ctrlKey', 'metaKey']) {
+    await t.test(modifier === 'ctrlKey' ? 'Ctrl+Enter' : 'Cmd+Enter', async (t) => {
+      const releasePost = createDeferred();
+      const app = await bootApp({
+        async handleRequest(call) {
+          if (call.method !== 'POST' || call.url.pathname !== '/api/boards/default/clips') return null;
+          await releasePost.promise;
+          return jsonResponse({
+            id: `created-with-${modifier}`,
+            type: 'text',
+            content: call.body.content,
+            createdAt: Date.now(),
+          });
+        },
+      });
+      t.after(app.close);
+
+      const input = /** @type {HTMLTextAreaElement} */ (app.document.querySelector('#text-input'));
+      assert.ok(input);
+      input.value = 'Send once';
+      input.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+      const send = /** @type {HTMLButtonElement} */ (app.document.querySelector('#send-btn'));
+      assert.ok(send);
+      assert.equal(send.disabled, false);
+      const eventInit = { key: 'Enter', bubbles: true, cancelable: true, [modifier]: true };
+      input.dispatchEvent(new app.window.KeyboardEvent('keydown', eventInit));
+      input.dispatchEvent(new app.window.KeyboardEvent('keydown', eventInit));
+
+      await waitFor(
+        () => app.calls.some(call => call.method === 'POST'),
+        'clip creation request',
+      );
+      assert.equal(app.calls.filter(call => call.method === 'POST').length, 1);
+      assert.equal(send.disabled, true);
+
+      releasePost.resolve();
+      await waitFor(() => input.value === '', 'successful submission');
+      assert.equal(app.calls.filter(call => call.method === 'POST').length, 1);
+      assert.equal(send.disabled, true);
+    });
+  }
+});
+
+test('a failed filtered request remains an inline error until retry succeeds', async (t) => {
+  let filteredRequests = 0;
+  const clip = {
+    id: 'existing',
+    type: 'text',
+    content: 'Existing entry',
+    createdAt: Date.now() - 60_000,
+  };
+  const app = await bootApp({
+    clips: [clip],
+    handleRequest(call) {
+      if (call.method !== 'GET' || call.url.searchParams.get('q') !== 'missing') return null;
+      filteredRequests++;
+      if (filteredRequests === 1) return jsonResponse({ error: 'Nie udało się wyszukać' }, 503);
+      return jsonResponse({ items: [], total: 0, nextCursor: null });
+    },
+  });
+  t.after(app.close);
+
+  const search = /** @type {HTMLInputElement} */ (app.document.querySelector('#search-input'));
+  assert.ok(search);
+  search.value = 'missing';
+  search.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+
+  await waitFor(() => app.document.querySelector('.error-state'), 'inline filter error');
+  const error = app.document.querySelector('.error-state');
+  assert.match(error.textContent, /Nie udało się wyszukać/);
+  assert.doesNotMatch(app.document.querySelector('#clips').textContent, /Brak wyników/);
+  assert.equal(app.document.querySelector('#result-count').textContent, '');
+
+  const retry = /** @type {HTMLButtonElement} */ (error.querySelector('button'));
+  assert.ok(retry);
+  retry.click();
+  await waitFor(
+    () => filteredRequests === 2
+      && app.document.querySelector('#clips')?.getAttribute('aria-busy') === 'false'
+      && /Brak wyników/.test(app.document.querySelector('#clips')?.textContent || ''),
+    'successful filter retry',
+  );
+  assert.match(app.document.querySelector('#clips').textContent, /Brak wyników/);
+  assert.equal(app.document.querySelector('#result-count').textContent, '0 z 0');
+});
+
+test('an unavailable clip target is reported and removed from the URL', async (t) => {
+  const scenarios = [
+    { name: 'missing clip in an existing board', hash: '#clip=default:missing' },
+    { name: 'missing board', hash: '#clip=missing-board:missing' },
+  ];
+
+  for (const scenario of scenarios) {
+    await t.test(scenario.name, async (t) => {
+      const app = await bootApp({
+        url: `https://wklejka.test/?lang=pl${scenario.hash}`,
+      });
+      t.after(app.close);
+
+      await waitFor(
+        () => app.document.querySelector('.toast')?.textContent === 'Wpis wygasł lub został usunięty.',
+        'unavailable clip feedback',
+      );
+      assert.equal(app.window.location.hash, '');
+      assert.equal(app.window.location.search, '?lang=pl');
+      assert.equal(app.document.querySelector('#board-heading').textContent, 'Schowek');
+    });
+  }
+});
+
+test('board management stays outside the tablist and follows the active board', async (t) => {
+  const customBoard = {
+    id: 'project',
+    name: 'Projekt',
+    createdAt: Date.now() - 30_000,
+  };
+  const app = await bootApp({
+    boards: [
+      { id: 'default', name: 'Schowek', createdAt: Date.now() - 60_000 },
+      customBoard,
+    ],
+  });
+  t.after(app.close);
+
+  const tablist = app.document.querySelector('#tabs');
+  const manageButton = /** @type {HTMLButtonElement} */ (
+    app.document.querySelector('#manage-board-btn')
+  );
+  assert.ok(tablist);
+  assert.ok(manageButton);
+  assert.equal(tablist.contains(manageButton), false);
+  assert.equal(tablist.querySelector('button:not([role="tab"])'), null);
+  assert.equal(tablist.querySelector('[aria-haspopup]'), null);
+  assert.equal(manageButton.hidden, true);
+
+  const customTab = /** @type {HTMLButtonElement} */ (
+    tablist.querySelector(`[role="tab"][data-board-id="${customBoard.id}"]`)
+  );
+  assert.ok(customTab);
+  customTab.click();
+
+  await waitFor(
+    () => app.document.querySelector('#board-heading')?.textContent === customBoard.name
+      && app.document.querySelector('#clips')?.getAttribute('aria-busy') === 'false'
+      && app.calls.some(call => call.method === 'GET'
+        && call.url.pathname === `/api/boards/${customBoard.id}/clips`)
+      && app.scrollTargets.some(target => target.element.id === 'main-content'),
+    'custom board load',
+  );
+
+  assert.equal(manageButton.hidden, false);
+  assert.equal(manageButton.getAttribute('aria-label'), 'Zarządzaj kartą Projekt');
+});
+
+test('theme toggle accessible name includes its visible state', async (t) => {
+  const app = await bootApp();
+  t.after(app.close);
+
+  const toggle = /** @type {HTMLButtonElement} */ (app.document.querySelector('#theme-toggle'));
+  assert.ok(toggle);
+  for (let index = 0; index < 3; index++) {
+    const visibleState = toggle.textContent.trim();
+    assert.ok(visibleState);
+    assert.match(toggle.getAttribute('aria-label') || '', new RegExp(`${visibleState}$`));
+    toggle.click();
+  }
+});
+
+test('storage dialog focuses its title while the status request is pending', async (t) => {
+  const releaseStatus = createDeferred();
+  const app = await bootApp({
+    async handleRequest(call) {
+      if (call.method !== 'GET' || call.url.pathname !== '/api/status') return null;
+      await releaseStatus.promise;
+      return jsonResponse({
+        boards: 1,
+        clips: 0,
+        websocketClients: 0,
+        storage: { usedBytes: 0, activeUploadBytes: 0, maxBytes: 1024 },
+        limits: { maxClipsPerBoard: 100, maxTotalClips: 1000, maxBulkDelete: 100 },
+      });
+    },
+  });
+  t.after(app.close);
+
+  const storageButton = /** @type {HTMLButtonElement} */ (app.document.querySelector('#storage-btn'));
+  const storageTitle = /** @type {HTMLElement} */ (app.document.querySelector('#storage-title'));
+  const refreshButton = /** @type {HTMLButtonElement} */ (
+    app.document.querySelector('#storage-refresh')
+  );
+  assert.ok(storageButton);
+  assert.ok(storageTitle);
+  assert.ok(refreshButton);
+  storageButton.click();
+
+  await waitFor(
+    () => app.calls.some(call => call.method === 'GET' && call.url.pathname === '/api/status'),
+    'pending storage status request',
+  );
+  await waitFor(() => app.document.activeElement === storageTitle, 'storage title focus');
+  assert.equal(refreshButton.disabled, true);
+
+  releaseStatus.resolve();
+  await waitFor(() => refreshButton.disabled === false, 'completed storage status request');
+});
+
+test('unlock input has a static label and prompt description', async (t) => {
+  const app = await bootApp();
+  t.after(app.close);
+
+  const input = /** @type {HTMLInputElement} */ (app.document.querySelector('#unlock-input'));
+  const label = app.document.querySelector('label[for="unlock-input"]');
+  const labelText = app.document.querySelector('#unlock-name-label');
+  assert.ok(input);
+  assert.ok(label);
+  assert.ok(labelText);
+  assert.equal(label.contains(input), true);
+  assert.equal(label.contains(labelText), true);
+  assert.equal(labelText.classList.contains('visually-hidden'), true);
+  assert.equal(labelText.textContent, 'Nazwa');
+  assert.equal(input.getAttribute('aria-describedby'), 'unlock-prompt');
+  assert.equal(input.labels?.length, 1);
+  assert.equal(input.labels?.[0], label);
+});
+
+test('clip actions stay in the compact action row for every clip type', async (t) => {
+  const clips = [
+    { id: 'text', type: 'text', content: 'Text', createdAt: Date.now() - 3_000 },
+    {
+      id: 'image',
+      type: 'image',
+      imageUrl: '/images/example.png',
+      createdAt: Date.now() - 2_000,
+    },
+    {
+      id: 'file',
+      type: 'file',
+      originalName: 'example.pdf',
+      fileUrl: '/files/example.pdf',
+      createdAt: Date.now() - 1_000,
+    },
+  ];
+  const scenarios = [
+    {
+      name: 'unlocked',
+      board: { id: 'default', name: 'Schowek', createdAt: Date.now() },
+      expected: {
+        text: ['Kopiuj', 'Edytuj', 'Udostępnij', 'Przypnij', 'Wygasanie', 'Usuń'],
+        image: ['Kopiuj', 'Pobierz', 'Udostępnij', 'Przypnij', 'Wygasanie', 'Usuń'],
+        file: ['Pobierz', 'Udostępnij', 'Przypnij', 'Wygasanie', 'Usuń'],
+      },
+    },
+    {
+      name: 'locked',
+      board: { id: 'default', name: 'Schowek', createdAt: Date.now(), locked: true },
+      expected: {
+        text: ['Kopiuj', 'Udostępnij'],
+        image: ['Kopiuj', 'Pobierz', 'Udostępnij'],
+        file: ['Pobierz', 'Udostępnij'],
+      },
+    },
+  ];
+
+  for (const scenario of scenarios) {
+    await t.test(scenario.name, async (t) => {
+      const app = await bootApp({ boards: [scenario.board], clips });
+      t.after(app.close);
+      for (const [id, labels] of Object.entries(scenario.expected)) {
+        const clip = app.document.querySelector(`.clip[data-id="${id}"]`);
+        assert.ok(clip);
+        assert.equal(clip.querySelector('.clip-header button'), null);
+        assert.equal(clip.querySelectorAll(':scope > article > .clip-actions').length, 1);
+        const buttons = [...clip.querySelectorAll('.clip-actions > button')];
+        assert.deepEqual(buttons.map(button => button.textContent), labels);
+      }
+    });
+  }
+});
+
+test('iOS Home Screen downloads share the file itself and preserve its name and bytes', async (t) => {
+  const app = await bootApp({
+    iosStandalone: true,
+    clips: [
+      { id: 'pdf', type: 'file', originalName: 'Załącznik.pdf', fileUrl: '/api/files/id.pdf', createdAt: 1 },
+      { id: 'png', type: 'image', filename: 'id.png', imageUrl: '/api/images/id.png', createdAt: 2 },
+    ],
+    handleRequest({ url }) {
+      if (url.pathname === '/api/files/id.pdf') return new Response('PDF', { headers: { 'Content-Type': 'application/pdf' } });
+      if (url.pathname === '/api/images/id.png') return new Response('PNG', { headers: { 'Content-Type': 'image/png' } });
+    },
+  });
+  t.after(app.close);
+  const shared = [];
+  app.window.navigator.canShare = data => data.files.length === 1;
+  app.window.navigator.share = async data => { shared.push(data); };
+
+  for (const [id, name, type, content] of [
+    ['pdf', 'Załącznik.pdf', 'application/pdf', 'PDF'],
+    ['png', 'id.png', 'image/png', 'PNG'],
+  ]) {
+    const buttons = app.document.querySelectorAll(`[data-id="${id}"] .clip-actions button`);
+    const button = /** @type {HTMLButtonElement} */ ([...buttons].find(b => b.textContent === 'Pobierz'));
+    button.click();
+    assert.equal(button.disabled, true);
+    await waitFor(() => !button.disabled, 'file sharing');
+    const data = shared.shift();
+    assert.deepEqual(Object.keys(data), ['files']);
+    const [file] = data.files;
+    assert.equal(file.name, name);
+    assert.equal(file.type, type);
+    assert.equal(await file.text(), content);
+  }
+});
+
+test('iOS preserves an in-flight download and its retry across live clip updates', async (t) => {
+  const download = createDeferred();
+  const app = await bootApp({
+    iosStandalone: true,
+    clips: [
+      { id: 'file', type: 'file', fileUrl: '/api/files/doc.pdf', createdAt: 1 },
+      { id: 'first', type: 'text', content: 'First', createdAt: 2 },
+      { id: 'second', type: 'text', content: 'Second', createdAt: 3 },
+    ],
+    async handleRequest({ url }) {
+      if (url.pathname !== '/api/files/doc.pdf') return null;
+      await download.promise;
+      return new Response('PDF');
+    },
+  });
+  t.after(app.close);
+  const downloads = t.mock.method(app.window.HTMLAnchorElement.prototype, 'click', () => {});
+  const files = [];
+  app.window.navigator.canShare = () => true;
+  app.window.navigator.share = async data => {
+    files.push(data.files[0]);
+    throw new DOMException('', files.length === 1 ? 'NotAllowedError' : 'AbortError');
+  };
+  const button = () => /** @type {HTMLButtonElement} */ (
+    app.document.querySelector('[data-id="file"] .clip-actions button')
+  );
+  button().click();
+  app.receiveMessage({ type: 'clip-deleted', boardId: 'default', clipId: 'first' });
+  assert.equal(button().disabled, true);
+  assert.equal(button().textContent, 'Pobieranie…');
+  download.resolve();
+  await waitFor(() => button().textContent === 'Zachowaj w Plikach');
+  app.receiveMessage({ type: 'clip-deleted', boardId: 'default', clipId: 'second' });
+  assert.equal(button().textContent, 'Zachowaj w Plikach');
+  button().click();
+  await waitFor(() => !button().disabled);
+  assert.equal(files.length, 2);
+  assert.equal(files[1], files[0]);
+  assert.equal(button().textContent, 'Pobierz');
+  assert.equal(app.calls.filter(call => call.url.pathname === '/api/files/doc.pdf').length, 1);
+  assert.equal(downloads.mock.callCount(), 0);
+  assert.equal(app.document.querySelector('.toast'), null);
+});
+
+test('iOS shows recovery instructions for missing or unshareable downloads without navigating', async (t) => {
+  let status = 404;
+  const app = await bootApp({
+    iosStandalone: true,
+    clips: [{ id: 'file', type: 'file', fileUrl: '/api/files/doc.bin', createdAt: 1 }],
+    handleRequest: ({ url }) => url.pathname === '/api/files/doc.bin' ? new Response('body', { status }) : null,
+  });
+  t.after(app.close);
+  const downloads = t.mock.method(app.window.HTMLAnchorElement.prototype, 'click', () => {});
+  const share = t.mock.fn(async () => {});
+  app.window.navigator.share = share;
+  app.window.navigator.canShare = () => false;
+  const button = /** @type {HTMLButtonElement} */ (app.document.querySelector('.clip-actions button'));
+  button.click();
+  await waitFor(() => !button.disabled);
+  assert.match(app.document.querySelector('#toast-region').textContent, /Nie udało się pobrać/);
+  status = 200;
+  button.click();
+  await waitFor(() => !button.disabled);
+  assert.match(app.document.querySelector('#toast-region').textContent, /Safari/);
+  assert.equal(share.mock.callCount(), 0);
+  assert.equal(downloads.mock.callCount(), 0);
+});
+
+test('ordinary browser downloads still use the original attachment link', async (t) => {
+  const app = await bootApp({
+    clips: [{ id: 'file', type: 'file', originalName: 'Raport.pdf', fileUrl: '/api/files/doc.pdf', createdAt: 1 }],
+  });
+  t.after(app.close);
+  const downloads = t.mock.method(app.window.HTMLAnchorElement.prototype, 'click', () => {});
+  const button = /** @type {HTMLButtonElement} */ (app.document.querySelector('.clip-actions button'));
+  button.click();
+  assert.equal(downloads.mock.callCount(), 1);
+  const link = /** @type {HTMLAnchorElement} */ (downloads.mock.calls[0].this);
+  assert.equal(link.download, 'Raport.pdf');
+  assert.equal(link.pathname, '/api/files/doc.pdf');
+});
+
+test('a locked board still accepts new clips while existing clip actions stay protected', async (t) => {
+  const board = { id: 'locked', name: 'Archiwum', createdAt: Date.now(), locked: true };
+  const app = await bootApp({ boards: [board] });
+  t.after(app.close);
+
+  const input = /** @type {HTMLTextAreaElement} */ (app.document.querySelector('#text-input'));
+  const send = /** @type {HTMLButtonElement} */ (app.document.querySelector('#send-btn'));
+  const file = /** @type {HTMLButtonElement} */ (app.document.querySelector('#file-btn'));
+  assert.ok(input);
+  assert.ok(send);
+  assert.ok(file);
+  assert.equal(input.readOnly, false);
+  assert.equal(file.disabled, false);
+
+  input.value = 'Nowy wpis na chronionej karcie';
+  input.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  assert.equal(send.disabled, false);
+  send.click();
+
+  await waitFor(() => input.value === '', 'locked board clip creation');
+  const creation = app.calls.find(call => call.method === 'POST'
+    && call.url.pathname === '/api/boards/locked/clips');
+  assert.deepEqual(creation?.body, {
+    type: 'text',
+    content: 'Nowy wpis na chronionej karcie',
+  });
+});
+
+test('resume sync keeps rendered clips visible until refreshed data arrives', async (t) => {
+  const refresh = createDeferred();
+  let clipRequests = 0;
+  const original = {
+    id: 'existing',
+    type: 'text',
+    content: 'Widoczny przed odświeżeniem',
+    createdAt: Date.now() - 60_000,
+  };
+  const app = await bootApp({
+    clips: [original],
+    async handleRequest(call) {
+      if (call.method !== 'GET' || call.url.pathname !== '/api/boards/default/clips') return null;
+      clipRequests++;
+      if (clipRequests !== 2) return null;
+      await refresh.promise;
+      return jsonResponse({
+        items: [{ ...original, content: 'Odświeżona treść' }],
+        total: 1,
+        nextCursor: null,
+      });
+    },
+  });
+  t.after(app.close);
+
+  const realNow = app.window.Date.now;
+  app.window.Date.now = () => realNow() + 2_000;
+  app.window.dispatchEvent(new app.window.Event('focus'));
+  await waitFor(() => clipRequests === 2, 'pending resume refresh');
+
+  assert.match(app.document.querySelector('#clips')?.textContent || '', /Widoczny przed odświeżeniem/);
+  assert.doesNotMatch(app.document.querySelector('#clips')?.textContent || '', /Ładowanie wpisów/);
+  assert.equal(app.document.querySelector('#clips')?.getAttribute('aria-busy'), 'true');
+
+  refresh.resolve();
+  await waitFor(
+    () => /Odświeżona treść/.test(app.document.querySelector('#clips')?.textContent || '')
+      && app.document.querySelector('#clips')?.getAttribute('aria-busy') === 'false',
+    'completed resume refresh',
+  );
+});
+
+test('link and file preview controls perform their actions and ignore non-page URLs', async (t) => {
+  const app = await bootApp({
+    clips: [
+      {
+        id: 'script',
+        type: 'text',
+        content: '/bin/bash -c "$(curl -fsSL https://tools.example/install.sh)"',
+        createdAt: Date.now() - 3_000,
+      },
+      {
+        id: 'page',
+        type: 'text',
+        content: 'Read (https://example.com/docs).',
+        createdAt: Date.now() - 2_000,
+      },
+      {
+        id: 'file',
+        type: 'file',
+        originalName: 'example.pdf',
+        fileUrl: '/files/example.pdf',
+        createdAt: Date.now() - 1_000,
+      },
+    ],
+    handleRequest(call) {
+      if (call.method !== 'GET' || call.url.pathname !== '/api/link-preview') return null;
+      assert.equal(call.url.searchParams.get('url'), 'https://example.com/docs');
+      return jsonResponse({
+        title: 'Example documentation',
+        description: 'A useful page',
+        image: '',
+      });
+    },
+  });
+  t.after(app.close);
+
+  const scriptClip = app.document.querySelector('.clip[data-id="script"]');
+  assert.ok(scriptClip);
+  assert.equal(scriptClip.querySelector('.preview-control'), null);
+  assert.equal(
+    scriptClip.querySelector('pre a')?.getAttribute('href'),
+    'https://tools.example/install.sh',
+  );
+
+  const pageButton = /** @type {HTMLButtonElement} */ (
+    app.document.querySelector('.clip[data-id="page"] .preview-control')
+  );
+  assert.ok(pageButton);
+  assert.equal(pageButton.parentElement?.className, 'link-preview-request');
+  pageButton.click();
+  await waitFor(
+    () => app.document.querySelector('.clip[data-id="page"] .link-preview'),
+    'loaded link preview',
+  );
+  const linkPreview = app.document.querySelector('.clip[data-id="page"] .link-preview');
+  assert.equal(linkPreview?.getAttribute('href'), 'https://example.com/docs');
+  assert.match(linkPreview?.textContent || '', /Example documentation/);
+
+  const fileButton = /** @type {HTMLButtonElement} */ (
+    app.document.querySelector('.clip[data-id="file"] .media-load-button')
+  );
+  assert.ok(fileButton);
+  assert.equal(fileButton.parentElement?.className, 'file-summary');
+  fileButton.click();
+  const filePreview = app.document.querySelector('.clip[data-id="file"] .pdf-preview');
+  assert.ok(filePreview);
+  assert.equal(filePreview.getAttribute('src'), '/files/example.pdf/preview');
+  assert.equal(fileButton.isConnected, false);
+});
+
+test('pinning restores focus after the reconciled clip render', async (t) => {
+  const app = await bootApp({
+    clips: [{ id: 'pinnable', type: 'text', content: 'Pin me', createdAt: Date.now() - 1_000 }],
+  });
+  t.after(app.close);
+
+  const pin = /** @type {HTMLButtonElement} */ (
+    app.document.querySelector('.clip-actions button[data-action="pin"]')
+  );
+  assert.ok(pin);
+  pin.focus();
+  pin.click();
+
+  await waitFor(
+    () => app.calls.filter(call => call.method === 'GET'
+      && call.url.pathname === '/api/boards/default/clips').length >= 2
+      && app.document.activeElement?.matches('.clip-actions button[data-action="pin"]'),
+    'pin reconciliation and focus restoration',
+  );
+});
+
+test('composer enables submission only for valid, idle text', async (t) => {
+  let failNextPost = true;
+  const app = await bootApp({
+    handleRequest(call) {
+      if (call.method !== 'POST' || call.url.pathname !== '/api/boards/default/clips') return null;
+      if (failNextPost) {
+        failNextPost = false;
+        return jsonResponse({ error: 'Temporary failure' }, 503);
+      }
+      return jsonResponse({
+        id: 'created-after-retry',
+        type: 'text',
+        content: call.body.content,
+        createdAt: Date.now(),
+      });
+    },
+  });
+  t.after(app.close);
+
+  const input = /** @type {HTMLTextAreaElement} */ (app.document.querySelector('#text-input'));
+  const send = /** @type {HTMLButtonElement} */ (app.document.querySelector('#send-btn'));
+  assert.ok(input);
+  assert.ok(send);
+  assert.equal(send.disabled, true);
+
+  input.value = '   ';
+  input.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  assert.equal(send.disabled, true);
+
+  input.value = 'Keep this draft';
+  input.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  assert.equal(send.disabled, false);
+  send.click();
+  await waitFor(() => app.calls.filter(call => call.method === 'POST').length === 1
+    && send.disabled === false, 'failed submission state');
+  assert.equal(input.value, 'Keep this draft');
+
+  send.click();
+  await waitFor(() => input.value === '' && send.disabled, 'successful retry state');
+  assert.equal(app.calls.filter(call => call.method === 'POST').length, 2);
+});
+
+test('new board creation requires a non-empty name', async (t) => {
+  const app = await bootApp();
+  t.after(app.close);
+
+  const open = /** @type {HTMLButtonElement} */ (app.document.querySelector('#add-board-btn'));
+  const name = /** @type {HTMLInputElement} */ (app.document.querySelector('#modal-name'));
+  const create = /** @type {HTMLButtonElement} */ (app.document.querySelector('#modal-create'));
+  assert.ok(open);
+  assert.ok(name);
+  assert.ok(create);
+  assert.equal(name.required, true);
+
+  open.click();
+  assert.equal(create.disabled, true);
+  name.value = '   ';
+  name.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  assert.equal(create.disabled, true);
+  name.value = 'Projekt';
+  name.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  assert.equal(create.disabled, false);
+});
+
+test('new board creation keeps failures in the dialog and activates a successful retry', async (t) => {
+  let failNextCreation = true;
+  const app = await bootApp({
+    handleRequest(call) {
+      if (call.method !== 'POST' || call.url.pathname !== '/api/boards') return null;
+      if (failNextCreation) {
+        failNextCreation = false;
+        return jsonResponse({ error: 'Temporary board failure' }, 503);
+      }
+      return jsonResponse({
+        id: 'project-board',
+        name: call.body.name,
+        createdAt: Date.now(),
+      });
+    },
+  });
+  t.after(app.close);
+
+  const open = /** @type {HTMLButtonElement} */ (app.document.querySelector('#add-board-btn'));
+  const dialog = /** @type {HTMLDialogElement} */ (app.document.querySelector('#new-board-modal'));
+  const name = /** @type {HTMLInputElement} */ (app.document.querySelector('#modal-name'));
+  const create = /** @type {HTMLButtonElement} */ (app.document.querySelector('#modal-create'));
+  assert.ok(open);
+  assert.ok(dialog);
+  assert.ok(name);
+  assert.ok(create);
+
+  open.click();
+  name.value = 'Projekt';
+  name.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  create.click();
+  await waitFor(
+    () => app.calls.filter(call => call.method === 'POST' && call.url.pathname === '/api/boards').length === 1
+      && create.disabled === false,
+    'failed board creation',
+  );
+  assert.equal(dialog.hasAttribute('open'), true);
+  assert.equal(
+    app.document.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute('data-board-id'),
+    'default',
+  );
+
+  create.click();
+  await waitFor(
+    () => !dialog.hasAttribute('open')
+      && app.document.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute('data-board-id') === 'project-board'
+      && app.document.querySelector('#board-heading')?.textContent === 'Projekt'
+      && app.document.querySelector('#clips')?.getAttribute('aria-busy') === 'false'
+      && app.document.activeElement === app.document.querySelector('#text-input'),
+    'successful board activation',
+  );
+  assert.ok(app.calls.some(call => call.method === 'GET'
+    && call.url.pathname === '/api/boards/project-board/clips'));
+});
+
+test('offline mode keeps the draft editable and pauses network actions', async (t) => {
+  const app = await bootApp({ online: false });
+  t.after(app.close);
+
+  const input = /** @type {HTMLTextAreaElement} */ (app.document.querySelector('#text-input'));
+  const send = /** @type {HTMLButtonElement} */ (app.document.querySelector('#send-btn'));
+  const file = /** @type {HTMLButtonElement} */ (app.document.querySelector('#file-btn'));
+  const hint = /** @type {HTMLElement} */ (app.document.querySelector('#composer-hint'));
+  assert.ok(input);
+  assert.ok(send);
+  assert.ok(file);
+  assert.ok(hint);
+
+  input.value = 'Offline draft';
+  input.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  assert.equal(input.readOnly, false);
+  assert.equal(send.disabled, true);
+  assert.equal(file.disabled, true);
+  assert.equal(hint.dataset.mode, 'offline');
+  assert.match(hint.textContent, /Szkic zapisany lokalnie/);
+  send.click();
+  assert.equal(app.calls.filter(call => call.method === 'POST').length, 0);
+  assert.equal(app.window.localStorage.getItem('wklejka-drafts-v1'), '{"default":"Offline draft"}');
+});
+
+test('mobile utility menu exposes its state and closes with Escape', async (t) => {
+  const app = await bootApp();
+  t.after(app.close);
+
+  const toggle = /** @type {HTMLButtonElement} */ (app.document.querySelector('#header-menu-toggle'));
+  const tools = /** @type {HTMLElement} */ (app.document.querySelector('#header-tools'));
+  assert.ok(toggle);
+  assert.ok(tools);
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+  toggle.click();
+  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(tools.classList.contains('is-open'), true);
+
+  toggle.dispatchEvent(new app.window.KeyboardEvent('keydown', {
+    key: 'Escape',
+    bubbles: true,
+    cancelable: true,
+  }));
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(tools.classList.contains('is-open'), false);
+  assert.equal(app.document.activeElement, toggle);
+});
+
+test('empty and selection states avoid stale copy and duplicate exit actions', async (t) => {
+  const app = await bootApp();
+  t.after(app.close);
+
+  assert.match(app.document.querySelector('#clips')?.textContent || '', /tekst, obraz lub plik/);
+  assert.equal(app.document.querySelector('#selection-cancel'), null);
+  const selectionToggle = /** @type {HTMLButtonElement} */ (
+    app.document.querySelector('#selection-toggle')
+  );
+  assert.ok(selectionToggle);
+  assert.equal(selectionToggle.disabled, true);
+});

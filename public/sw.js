@@ -1,12 +1,14 @@
-const CACHE_NAME = 'myclipboard-v1';
+const CACHE_NAME = 'myclipboard-v8';
 const SHELL_ASSETS = [
   '/',
+  '/highlight.js',
   '/style.css',
   '/app.js',
   '/manifest.json',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
 ];
+const CACHEABLE_PATHS = new Set(SHELL_ASSETS);
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -20,7 +22,8 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
       .then((keys) => Promise.all(
-        keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))
+        keys.filter(k => k !== CACHE_NAME && /^(wklejka|myclipboard)-v\d+$/.test(k))
+          .map(k => caches.delete(k))
       ))
       .then(() => self.clients.claim())
   );
@@ -28,18 +31,25 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
+  if (request.method !== 'GET') return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+  // Never cache credentials or one-time tokens embedded in a query string.
+  if (url.search) return;
+  const cacheKey = request.mode === 'navigate' && url.pathname === '/'
+    ? new Request('/')
+    : request;
+  if (!CACHEABLE_PATHS.has(url.pathname)) return;
 
-  // API calls and WebSocket: network only
-  if (request.url.includes('/api/') || request.url.includes('/ws')) return;
-
-  // App shell: network first, fall back to cache
   event.respondWith(
     fetch(request)
       .then((response) => {
-        const clone = response.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+        if (response.ok && (response.type === 'basic' || response.type === 'default')) {
+          const clone = response.clone();
+          event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.put(cacheKey, clone)));
+        }
         return response;
       })
-      .catch(() => caches.match(request))
+      .catch(() => caches.match(cacheKey))
   );
 });

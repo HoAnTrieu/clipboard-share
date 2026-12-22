@@ -18,7 +18,7 @@ services:
         - CMD
         - node
         - -e
-        - "require('http').get('http://127.0.0.1:3000/', (r) => r.statusCode === 200 || r.statusCode === 302 ? process.exit(0) : process.exit(1))"
+        - "require('http').get('http://127.0.0.1:3000/readyz', (r) => r.statusCode === 200 ? process.exit(0) : process.exit(1))"
       timeout: 5s
       interval: 30s
       retries: 5

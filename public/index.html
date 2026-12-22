@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=contain">
   <title>MyClipboard</title>
 
   <!-- PWA -->
@@ -10,7 +10,6 @@
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#1e293b" media="(prefers-color-scheme: dark)">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="MyClipboard">
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 
@@ -18,11 +17,10 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <!-- Login screen -->
-  <div id="login-screen" class="login-screen">
+  <div id="login-screen" class="login-screen hidden">
     <div class="login-box">
       <h1>MyClipboard</h1>
-      <p id="login-subtitle" class="login-subtitle">shared clipboard</p>
+      <p id="login-subtitle" class="login-subtitle">family clipboard</p>
       <div id="login-error" class="login-error hidden"></div>
       <form id="login-form" autocomplete="off">
         <label class="login-label">
@@ -35,181 +33,338 @@
         </label>
         <button id="login-btn" class="btn btn-primary btn-full" type="submit">Login</button>
       </form>
-      <div id="theme-toggle-login" class="theme-toggle-login">
-        <button id="theme-toggle" class="theme-toggle" aria-label="Toggle theme"></button>
+    </div>
+  </div>
+  <div class="pwa-status-bar" aria-hidden="true"></div>
+  <a class="skip-link" href="#main-content">Skip to content</a>
+  <header class="app-header">
+    <div class="header-left">
+      <h1>MyClipboard</h1>
+      <span class="subtitle">family clipboard</span>
+    </div>
+    <div class="header-right">
+      <div id="header-tools" class="header-tools">
+        <button id="storage-btn" class="header-button" type="button">Storage</button>
+        <button id="notification-btn" class="header-button" type="button" hidden>Notifications</button>
+        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Change theme: Auto">Auto</button>
       </div>
+      <button id="header-menu-toggle" class="header-button header-menu-toggle" type="button" aria-expanded="false" aria-controls="header-tools" aria-label="Settings">⋯</button>
+      <button id="admin-btn" class="header-button admin-btn hidden" type="button" aria-label="Admin panel">⚙</button>
+      <button id="logout-btn" class="header-button logout-btn hidden" type="button">Logout</button>
+      <div id="status" class="connection-status connecting" role="status" aria-live="polite">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="status-text">Connecting…</span>
+      </div>
+      <button id="retry-btn" class="header-button" type="button" hidden>Retry</button>
+    </div>
+  </header>
+
+  <section id="secure-warning" class="notice notice-warning" role="alert" hidden></section>
+
+  <div class="board-bar">
+    <nav id="tabs" role="tablist" aria-label="Clipboard tabs"></nav>
+    <button id="manage-board-btn" class="tab-manage" type="button" aria-haspopup="dialog" aria-controls="manage-board-modal" hidden>⋯</button>
+    <button id="add-board-btn" class="add-board-btn" type="button">+ New tab</button>
+  </div>
+
+  <main id="main-content" tabindex="-1">
+    <section id="board-panel" role="tabpanel" tabindex="0">
+      <section id="board-summary" class="board-summary" aria-live="polite">
+      <h2 id="board-heading">Clipboard</h2>
+      <div id="board-badges" class="board-badges"></div>
+      </section>
+
+      <section class="paste-area" aria-labelledby="composer-heading">
+      <h2 id="composer-heading" class="visually-hidden">Add a clip</h2>
+      <label class="visually-hidden" for="text-input">Clip text</label>
+      <textarea id="text-input" placeholder="Type or paste text here..." rows="3"></textarea>
+      <div class="paste-actions">
+        <span id="composer-hint" class="hint" data-mode="shortcut">Ctrl+Enter = send &nbsp;|&nbsp; Ctrl+V = paste image</span>
+        <div class="paste-buttons">
+          <button id="file-btn" class="btn btn-secondary" type="button" disabled>Attach file</button>
+          <input id="file-input" type="file" multiple hidden>
+          <button id="send-btn" class="btn btn-primary" type="button" disabled>Send</button>
+        </div>
+      </div>
+      </section>
+
+      <section id="uploading" class="upload-list" aria-label="File uploads" aria-live="polite"></section>
+      <div class="clip-controls">
+        <div class="clip-toolbar">
+          <label class="search-field">
+            <span class="visually-hidden">Search clips</span>
+            <input id="search-input" type="search" autocomplete="off" maxlength="200" placeholder="Search clips">
+          </label>
+          <label class="filter-field">
+            <span id="type-filter-label">Type</span>
+            <select id="type-filter">
+              <option value="all">All</option>
+              <option value="text">Text</option>
+              <option value="image">Images</option>
+              <option value="file">Files</option>
+            </select>
+          </label>
+          <button id="selection-toggle" class="btn btn-secondary" type="button">Select</button>
+          <output id="result-count" for="search-input type-filter" aria-live="polite"></output>
+        </div>
+        <div id="selection-toolbar" class="selection-toolbar" hidden>
+          <label class="selection-all">
+            <input id="select-all-visible" type="checkbox">
+            <span id="select-all-label">Select all visible</span>
+          </label>
+          <output id="selected-count" aria-live="polite">Selected: 0</output>
+          <button id="bulk-delete" class="btn btn-danger" type="button" disabled>Delete selected</button>
+        </div>
+      </div>
+      <ol id="clips" class="clip-list" aria-label="Clips"></ol>
+      <div class="load-more-row">
+        <button id="load-more" class="btn btn-secondary" type="button" hidden>Load more</button>
+      </div>
+    </section>
+  </main>
+
+  <div id="drop-overlay" class="drop-overlay" aria-hidden="true">
+    <div class="drop-overlay-content">
+      <div class="drop-icon">&#128206;</div>
+      <p>Drop files here</p>
     </div>
   </div>
 
-  <!-- Main app (hidden until logged in) -->
-  <div id="app" class="hidden">
-    <header>
-      <div class="header-left">
-        <h1>MyClipboard</h1>
-        <span class="subtitle">shared clipboard</span>
+  <dialog id="new-board-modal" class="modal-dialog" aria-labelledby="modal-title">
+    <form method="dialog" class="modal">
+      <h2 id="modal-title">New tab</h2>
+      <label class="modal-label">
+        <span id="modal-name-label">Name</span>
+        <input id="modal-name" type="text" autocomplete="off" required>
+      </label>
+      <label class="modal-label">
+        <span id="modal-expires-label">Expires after</span>
+        <select id="modal-expires">
+          <option value="">Never</option>
+          <option value="3600000">1h</option>
+          <option value="86400000">24h</option>
+          <option value="604800000">7d</option>
+          <option value="2592000000">30d</option>
+        </select>
+      </label>
+      <label id="modal-password-label" class="modal-label">
+        <span id="modal-password-text">Room password (required)</span>
+        <input id="modal-password" type="password" autocomplete="new-password">
+      </label>
+      <div class="modal-actions">
+        <button id="modal-cancel" class="btn btn-secondary" type="button">Cancel</button>
+        <button id="modal-create" class="btn btn-primary" type="button" disabled>Create</button>
       </div>
-      <div class="header-right">
-        <button id="admin-btn" class="admin-btn hidden" aria-label="Admin panel">&#9881;</button>
-        <button id="theme-toggle-main" class="theme-toggle" aria-label="Toggle theme"></button>
-        <div id="status" class="status offline"></div>
-        <button id="logout-btn" class="logout-btn" aria-label="Logout">&#8594;</button>
+    </form>
+  </dialog>
+
+  <dialog id="unlock-modal" class="modal-dialog" aria-labelledby="unlock-title">
+    <form method="dialog" class="modal">
+      <h2 id="unlock-title">Unlock tab</h2>
+      <p id="unlock-prompt" class="unlock-prompt"></p>
+      <label class="modal-label" for="unlock-input">
+        <span id="unlock-name-label" class="visually-hidden">Name</span>
+        <input id="unlock-input" type="text" autocomplete="off" aria-describedby="unlock-prompt">
+      </label>
+      <div class="modal-actions">
+        <button id="unlock-cancel" class="btn btn-secondary" type="button">Cancel</button>
+        <button id="unlock-confirm" class="btn btn-primary" type="button" disabled>Unlock</button>
       </div>
-    </header>
+    </form>
+  </dialog>
 
-    <nav id="tabs"></nav>
-
-    <main>
-      <div class="paste-area">
-        <textarea id="text-input" placeholder="Type or paste text here..." rows="3"></textarea>
-        <div class="paste-actions">
-          <span class="hint">Ctrl+Enter = send &nbsp;|&nbsp; Ctrl+V = paste image</span>
-          <div class="paste-buttons">
-            <button id="file-btn" class="btn btn-secondary">Attach file</button>
-            <input id="file-input" type="file" multiple hidden>
-            <button id="send-btn" class="btn btn-primary">Send</button>
-          </div>
+  <dialog id="manage-board-modal" class="modal-dialog" aria-labelledby="manage-title">
+    <form method="dialog" class="modal">
+      <h2 id="manage-title">Manage tab</h2>
+      <label id="manage-name-field" class="modal-label">
+        <span id="manage-name-label">Name</span>
+        <input id="manage-name" type="text" autocomplete="off">
+      </label>
+      <div class="manage-actions">
+        <button id="manage-save" class="btn btn-primary" type="button">Save name</button>
+        <button id="manage-lock" class="btn btn-secondary" type="button">Lock</button>
+        <div class="move-actions" role="group" aria-label="Move tab">
+          <button id="manage-left" class="btn btn-secondary" type="button">← Move left</button>
+          <button id="manage-right" class="btn btn-secondary" type="button">Move right →</button>
         </div>
-      </div>
-
-      <div id="uploading"></div>
-      <div id="clips"></div>
-    </main>
-
-    <div id="drop-overlay" class="drop-overlay">
-      <div class="drop-overlay-content">
-        <div class="drop-icon">&#128206;</div>
-        <p>Drop image here</p>
-      </div>
-    </div>
-
-    <div id="new-board-modal" class="modal-overlay">
-      <div class="modal">
-        <h2 id="modal-title">New tab</h2>
-        <label class="modal-label">
-          <span id="modal-name-label">Name</span>
-          <input id="modal-name" type="text" autocomplete="off">
+        <button id="manage-delete" class="btn btn-danger" type="button">Delete tab</button>
+        <label id="manage-password-field" class="modal-label">
+          <span id="manage-password-label">New room password</span>
+          <input id="manage-password" type="password" autocomplete="new-password">
         </label>
+        <button id="manage-password-save" class="btn btn-secondary" type="button">Change room password</button>
+      </div>
+      <div class="modal-actions">
+        <button id="manage-close" class="btn btn-secondary" type="button">Close</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="clip-expiry-modal" class="modal-dialog" aria-labelledby="clip-expiry-title">
+    <form method="dialog" class="modal">
+      <h2 id="clip-expiry-title">Clip expiry</h2>
+      <p id="clip-expiry-current" class="modal-description"></p>
+      <label class="modal-label">
+        <span id="clip-expiry-label">Expires after</span>
+        <select id="clip-expiry-value">
+          <option value="unchanged">No change</option>
+          <option value="">Never</option>
+          <option value="3600000">1 hour</option>
+          <option value="86400000">24 hours</option>
+          <option value="604800000">7 days</option>
+          <option value="2592000000">30 days</option>
+        </select>
+      </label>
+      <div class="modal-actions">
+        <button id="clip-expiry-cancel" class="btn btn-secondary" type="button">Cancel</button>
+        <button id="clip-expiry-save" class="btn btn-primary" type="button">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="share-modal" class="modal-dialog share-dialog" aria-labelledby="share-title" aria-describedby="share-description">
+    <form method="dialog" class="modal">
+      <h2 id="share-title">Share clip</h2>
+      <p id="share-description" class="modal-description">Scan the QR code on another device or copy the direct link.</p>
+      <div id="share-qr-frame" class="share-qr-frame" aria-busy="true">
+        <img id="share-qr" alt="QR code for this clip" width="240" height="240" hidden>
+        <div id="share-qr-status" class="share-qr-status" role="status" aria-live="polite">Generating QR code…</div>
+      </div>
+      <label class="modal-label" for="share-link">
+        <span id="share-link-label">Clip link</span>
+      </label>
+      <input id="share-link" class="share-link" type="url" readonly>
+      <div class="share-actions">
+        <button id="share-native" class="btn btn-primary" type="button" hidden>Share via device</button>
+        <button id="share-copy" class="btn btn-secondary" type="button">Copy link</button>
+        <button id="share-close" class="btn btn-secondary" type="button">Close</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="storage-modal" class="modal-dialog storage-dialog" aria-labelledby="storage-title">
+    <form method="dialog" class="modal">
+      <h2 id="storage-title" tabindex="-1">Storage and maintenance</h2>
+      <section id="storage-status" aria-live="polite" aria-busy="true">
+        <p id="storage-usage-label">Loading…</p>
+        <progress id="storage-progress" value="0" max="1" aria-labelledby="storage-usage-label"></progress>
+        <dl id="storage-details" class="storage-details"></dl>
+      </section>
+      <div class="storage-actions">
+        <button id="storage-refresh" class="btn btn-secondary" type="button">Refresh</button>
+        <a id="storage-export" class="btn btn-secondary button-link" href="/api/export" download hidden>Export metadata</a>
+      </div>
+      <p id="storage-backup-note" class="modal-description" hidden>Includes private room text, but not files or credentials. Back up the entire data directory for a full restore.</p>
+      <section class="cleanup-panel" aria-labelledby="cleanup-title">
+        <h3 id="cleanup-title">Cleanup</h3>
         <label class="modal-label">
-          <span id="modal-expires-label">Expires after</span>
-          <select id="modal-expires">
-            <option value="">Never</option>
-            <option value="3600000">1h</option>
-            <option value="86400000">24h</option>
-            <option value="604800000">7d</option>
-            <option value="2592000000">30d</option>
+          <span id="cleanup-scope-label">Scope</span>
+          <select id="cleanup-scope">
+            <option value="board">Current tab</option>
+            <option value="all">All tabs</option>
           </select>
         </label>
-        <label id="modal-password-label" class="modal-label hidden">
-          <span id="modal-password-text">Password (optional)</span>
-          <input id="modal-password" type="password" autocomplete="new-password">
-        </label>
-        <div class="modal-actions">
-          <button id="modal-cancel" class="btn btn-secondary">Cancel</button>
-          <button id="modal-create" class="btn btn-primary">Create</button>
-        </div>
-      </div>
-    </div>
-
-    <div id="unlock-modal" class="modal-overlay">
-      <div class="modal">
-        <h2 id="unlock-title">Unlock tab</h2>
-        <p id="unlock-prompt" class="unlock-prompt"></p>
         <label class="modal-label">
-          <input id="unlock-input" type="text" autocomplete="off">
-        </label>
-        <div class="modal-actions">
-          <button id="unlock-cancel" class="btn btn-secondary">Cancel</button>
-          <button id="unlock-confirm" class="btn btn-primary" disabled>Unlock</button>
-        </div>
-      </div>
-    </div>
-
-    <div id="board-password-modal" class="modal-overlay">
-      <div class="modal">
-        <h2 id="board-password-title">Board Password</h2>
-        <p id="board-password-desc" class="board-password-desc">This board requires a password</p>
-        <label class="modal-label">
-          <input id="board-password-input" type="password" autocomplete="off" placeholder="Enter password">
-        </label>
-        <div id="board-password-error" class="login-error hidden"></div>
-        <div class="modal-actions">
-          <button id="board-password-cancel" class="btn btn-secondary">Cancel</button>
-          <button id="board-password-submit" class="btn btn-primary">Unlock</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- Admin panel modal -->
-    <div id="admin-modal" class="modal-overlay admin-modal-overlay">
-      <div class="modal admin-modal">
-        <div class="admin-modal-header">
-          <h2 id="admin-title">Admin Panel</h2>
-          <button id="admin-close" class="admin-close-btn" aria-label="Close">&times;</button>
-        </div>
-
-        <!-- Tabs within admin -->
-        <div class="admin-tabs">
-          <button class="admin-tab active" data-tab="users">Users</button>
-          <button class="admin-tab" data-tab="settings">Settings</button>
-        </div>
-
-        <!-- Users tab -->
-        <div id="admin-users-tab" class="admin-tab-content active">
-          <div class="admin-users-header">
-            <h3 id="users-list-title">Users</h3>
-            <button id="add-user-btn" class="btn btn-primary btn-sm">+ Add User</button>
-          </div>
-          <div id="users-list"></div>
-        </div>
-
-        <!-- Settings tab -->
-        <div id="admin-settings-tab" class="admin-tab-content">
-          <div class="admin-section">
-            <h3>Actions</h3>
-            <div class="admin-actions">
-              <button id="backup-db-btn" class="btn btn-secondary btn-full">Backup Database</button>
-              <button id="clear-default-btn" class="btn btn-danger btn-full">Clear Clipboard</button>
-            </div>
-          </div>
-          <div class="admin-section">
-            <h3 id="danger-zone-title">Danger Zone</h3>
-            <div class="danger-zone">
-              <p id="reset-db-desc">Reset database: delete all boards, clips, and uploaded files.</p>
-              <button id="reset-db-btn" class="btn btn-danger">Reset Database</button>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Add/Edit user modal -->
-    <div id="user-modal" class="modal-overlay">
-      <div class="modal">
-        <h2 id="user-modal-title">Add User</h2>
-        <input id="user-modal-id" type="hidden">
-        <label class="modal-label">
-          <span id="user-modal-username-label">Username</span>
-          <input id="user-modal-username" type="text" autocomplete="off">
-        </label>
-        <label class="modal-label">
-          <span id="user-modal-password-label">Password</span>
-          <input id="user-modal-password" type="password" autocomplete="new-password">
-        </label>
-        <label class="modal-label">
-          <span id="user-modal-role-label">Role</span>
-          <select id="user-modal-role">
-            <option value="user">User</option>
-            <option value="admin">Admin</option>
+          <span id="cleanup-age-label">Older than</span>
+          <select id="cleanup-age">
+            <option value="604800000">7 days</option>
+            <option value="2592000000">30 days</option>
+            <option value="7776000000">90 days</option>
           </select>
         </label>
-        <div class="modal-actions">
-          <button id="user-modal-cancel" class="btn btn-secondary">Cancel</button>
-          <button id="user-modal-save" class="btn btn-primary">Save</button>
+        <button id="cleanup-preview" class="btn btn-secondary" type="button">Preview cleanup</button>
+        <div id="cleanup-result" class="cleanup-result" role="status" aria-live="polite"></div>
+        <button id="cleanup-confirm" class="btn btn-danger" type="button" hidden>Confirm deletion</button>
+      </section>
+      <div class="modal-actions">
+        <button id="storage-close" class="btn btn-secondary" type="button">Close</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="board-password-modal" class="modal-dialog" aria-labelledby="board-password-title">
+    <form method="dialog" class="modal">
+      <h2 id="board-password-title">Private room</h2>
+      <p id="board-password-desc" class="board-password-desc">Enter this room's password to open it on this device.</p>
+      <label class="modal-label">
+        <span class="visually-hidden">Password</span>
+        <input id="board-password-input" type="password" autocomplete="off">
+      </label>
+      <div id="board-password-error" class="login-error hidden"></div>
+      <div class="modal-actions">
+        <button id="board-password-cancel" class="btn btn-secondary" type="button">Cancel</button>
+        <button id="board-password-submit" class="btn btn-primary" type="button">Unlock</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="admin-modal" class="modal-dialog admin-modal" aria-labelledby="admin-title">
+    <form method="dialog" class="modal">
+      <div class="admin-modal-header">
+        <h2 id="admin-title">Admin</h2>
+        <button id="admin-close" class="admin-close-btn" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="admin-tabs">
+        <button class="admin-tab active" type="button" data-tab="users">Users</button>
+        <button class="admin-tab" type="button" data-tab="settings">Settings</button>
+      </div>
+      <div id="admin-users-tab" class="admin-tab-content active">
+        <div class="admin-users-header">
+          <h3 id="users-list-title">Users</h3>
+          <button id="add-user-btn" class="btn btn-primary btn-sm" type="button">+ Add user</button>
+        </div>
+        <div id="users-list"></div>
+      </div>
+      <div id="admin-settings-tab" class="admin-tab-content">
+        <div class="admin-section">
+          <h3>Actions</h3>
+          <div class="admin-actions">
+            <button id="backup-db-btn" class="btn btn-secondary btn-full" type="button">Export metadata (JSON)</button>
+            <p class="modal-description">Includes private room text, but not files or credentials. This is not a full backup.</p>
+            <button id="clear-default-btn" class="btn btn-danger btn-full" type="button">Clear shared Clipboard</button>
+          </div>
+        </div>
+        <div class="admin-section">
+          <h3>Danger zone</h3>
+          <div class="danger-zone">
+            <p id="reset-db-desc">Reset boards, clips, and uploaded files. Users are kept.</p>
+            <button id="reset-db-btn" class="btn btn-danger" type="button">Reset database</button>
+          </div>
         </div>
       </div>
-    </div>
-  </div>
+    </form>
+  </dialog>
 
+  <dialog id="user-modal" class="modal-dialog" aria-labelledby="user-modal-title">
+    <form method="dialog" class="modal">
+      <h2 id="user-modal-title">Add user</h2>
+      <input id="user-modal-id" type="hidden">
+      <label class="modal-label">
+        <span>Username</span>
+        <input id="user-modal-username" type="text" autocomplete="off">
+      </label>
+      <label class="modal-label">
+        <span id="user-modal-password-label">Password</span>
+        <input id="user-modal-password" type="password" autocomplete="new-password">
+      </label>
+      <label class="modal-label">
+        <span>Role</span>
+        <select id="user-modal-role">
+          <option value="user">User</option>
+          <option value="admin">Admin</option>
+        </select>
+      </label>
+      <div class="modal-actions">
+        <button id="user-modal-cancel" class="btn btn-secondary" type="button">Cancel</button>
+        <button id="user-modal-save" class="btn btn-primary" type="button">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast-region" class="toast-region" role="status" aria-live="polite" aria-atomic="true"></div>
+  <div id="realtime-announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="highlight.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

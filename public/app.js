@@ -1,197 +1,468 @@
 /* MyClipboard - frontend */
 
 const $ = (s) => document.querySelector(s);
-
-const t = {
-  defaultBoard: 'Clipboard',
-  subtitle: 'shared clipboard',
-  placeholder: 'Type or paste text here...',
-  hint: 'Ctrl+Enter = send \u00a0|\u00a0 Ctrl+V = paste image',
-  send: 'Send',
-  dropHere: 'Drop image here',
-  newTab: '+ New tab',
-  deleteTab: 'Delete tab',
-  confirmDelete: 'Delete this tab and all its entries?',
-  tabNamePrompt: 'New tab name:',
-  empty: 'No entries. Paste text or image above.',
-  image: 'Image',
-  text: 'Text',
-  copy: 'Copy',
-  download: 'Download',
-  delete: 'Delete',
-  copied: 'Copied!',
-  copyFailed: 'Failed to copy',
-  sendError: 'Send error: ',
-  deleteError: 'Delete error',
-  justNow: 'just now',
-  minAgo: ' min ago',
-  hrsAgo: ' hrs ago',
-  daysAgo: ' days ago',
-  connected: 'Connected',
-  reconnecting: 'Disconnected \u2013 reconnecting...',
-  file: 'File',
-  attachFile: 'Attach file',
-  uploading: 'Uploading...',
-  payloadTooLarge: 'File is too large',
-  payloadTooLargeWithLimit: 'File is too large (max %s)',
-  pastedImage: 'Pasted image',
-  dropHereFiles: 'Drop files here',
-  newTabTitle: 'New tab',
-  boardNameLabel: 'Name',
-  expiresLabel: 'Expires after',
-  expiresNever: 'Never',
-  expires1h: '1 hour',
-  expires24h: '24 hours',
-  expires7d: '7 days',
-  expires30d: '30 days',
-  create: 'Create',
-  cancel: 'Cancel',
-  expiresIn: 'Expires ',
-  notificationNewClip: 'New clip in %s',
-  showMore: 'Show more',
-  showLess: 'Show less',
-  sure: 'Sure?',
-  lock: 'Lock',
-  unlock: 'Unlock',
-  unlockTitle: 'Unlock tab',
-  unlockPrompt: 'Type "%s" to unlock:',
-  boardLocked: 'Board is locked',
-  loginUsername: 'Username',
-  loginPassword: 'Password',
-  loginBtn: 'Login',
-  loginError: 'Invalid username or password',
-  logoutBtn: 'Logout',
-  adminTitle: 'Admin Panel',
-  usersTab: 'Users',
-  settingsTab: 'Settings',
-  usersListTitle: 'Users',
-  addUser: '+ Add User',
-  editUser: 'Edit User',
-  addUserTitle: 'Add User',
-  userRole: 'Role',
-  roleUser: 'User',
-  roleAdmin: 'Admin',
-  save: 'Save',
-  edit: 'Edit',
-  resetDbTitle: 'Danger Zone',
-  resetDbDesc: 'Reset database: delete all boards, clips, and uploaded files.',
-  resetDbBtn: 'Reset Database',
-  confirmResetDb: 'Are you sure you want to reset the database? This cannot be undone.',
-  dbReset: 'Database has been reset',
-  backupDb: 'Backup Database',
-  clearDefaultBoard: 'Clear Clipboard',
-  clearDefaultBoardConfirm: 'Clear all entries from the default Clipboard tab?',
-  defaultBoardCleared: 'Clipboard has been cleared',
-  tabPassword: 'Password (optional)',
-  tabPasswordSet: 'Password protected',
-  boardPassword: 'Board Password',
-  boardPasswordPrompt: 'This board requires a password',
-  enterPassword: 'Enter password',
-  unlock: 'Unlock',
+const highlight = window.WklejkaHighlight || {
+  highlightedTextWithLinks(text) {
+    return { html: escapeHtml(text), asCode: false };
+  },
 };
 
-// --- Auth state ---
+// --- i18n ---
 
-let currentUser = null;
-let isLoggedIn = false;
-
-// --- API helpers ---
-
-async function api(method, path, body) {
-  const opts = { method, credentials: 'include', headers: {} };
-  if (body !== undefined) {
-    opts.headers['Content-Type'] = 'application/json';
-    opts.body = JSON.stringify(body);
+const i18n = {
+  pl: {
+    defaultBoard: 'Schowek',
+    subtitle: 'schowek w sieci',
+    placeholder: 'Wpisz lub wklej tekst tutaj...',
+    hint: 'Ctrl+Enter = wy\u015blij \u00a0|\u00a0 Ctrl+V = wklej obrazek',
+    draftOffline: 'Szkic zapisany lokalnie — wyślij po odzyskaniu połączenia.',
+    send: 'Wy\u015blij',
+    dropHere: 'Upu\u015b\u0107 obrazek tutaj',
+    newTab: '+ Nowa karta',
+    deleteTab: 'Usu\u0144 kart\u0119',
+    confirmDelete: 'Usun\u0105\u0107 t\u0119 kart\u0119 i wszystkie jej wpisy?',
+    tabNamePrompt: 'Nazwa nowej karty:',
+    empty: 'Brak wpis\u00f3w. Dodaj tekst, obraz lub plik powy\u017cej.',
+    image: 'Obrazek',
+    text: 'Tekst',
+    copy: 'Kopiuj',
+    download: 'Pobierz',
+    downloading: 'Pobieranie…',
+    saveToFiles: 'Zachowaj w Plikach',
+    downloadFailed: 'Nie udało się pobrać pliku. Spróbuj ponownie.',
+    saveInSafari: 'Otwórz ten wpis w Safari, aby pobrać plik.',
+    delete: 'Usu\u0144',
+    copied: 'Skopiowano!',
+    copyFailed: 'Nie uda\u0142o si\u0119 skopiowa\u0107',
+    sendError: 'B\u0142\u0105d wysy\u0142ania: {message}',
+    deleteError: 'B\u0142\u0105d usuwania',
+    justNow: 'przed chwil\u0105',
+    minutesAgo: '{count} min temu',
+    hoursAgo: '{count} godz. temu',
+    daysAgo: '{count} dn. temu',
+    connected: 'Po\u0142\u0105czono',
+    reconnecting: 'Roz\u0142\u0105czono \u2013 ponawiam...',
+    file: 'Plik',
+    attachFile: 'Za\u0142\u0105cz plik',
+    uploading: 'Przesy\u0142anie...',
+    uploadFailed: 'Przesy\u0142anie nie powiod\u0142o si\u0119',
+    retry: 'Pon\u00f3w',
+    payloadTooLarge: 'Plik jest za du\u017cy',
+    payloadTooLargeWithLimit: 'Plik jest za du\u017cy (maks. {maxSize})',
+    pastedImage: 'Wklejony obrazek',
+    dropHereFiles: 'Upu\u015b\u0107 pliki tutaj',
+    newTabTitle: 'Nowa karta',
+    boardNameLabel: 'Nazwa',
+    expiresLabel: 'Wygasa po',
+    expiresNever: 'Nigdy',
+    expires1h: '1 godzinie',
+    expires24h: '24 godzinach',
+    expires7d: '7 dniach',
+    expires30d: '30 dniach',
+    create: 'Utw\u00f3rz',
+    cancel: 'Anuluj',
+    expiresIn: 'Wygasa {time}',
+    notificationNewClip: 'Nowy wpis w {boardName}',
+    showMore: 'Rozwiń',
+    showLess: 'Zwiń',
+    sure: 'Na pewno?',
+    lock: 'Zablokuj',
+    unlock: 'Odblokuj',
+    unlockTitle: 'Odblokuj kart\u0119',
+    unlockPrompt: 'Wpisz "{name}" aby odblokowa\u0107:',
+    boardLocked: 'Karta jest zablokowana',
+    themeAuto: 'Auto',
+    themeDark: 'Ciemny',
+    themeLight: 'Jasny',
+    themeToggleLabel: 'Zmie\u0144 motyw',
+    settings: 'Ustawienia',
+    expiryMinutes: '{count} min',
+    expiryHours: '{count} godz.',
+    expiryDays: '{count} dn.',
+    searchPlaceholder: 'Szukaj wpisów',
+    noSearchResults: 'Brak wyników.',
+    edit: 'Edytuj',
+    save: 'Zapisz',
+    link: 'Link',
+    linkCopied: 'Skopiowano link',
+    editError: 'Błąd edycji',
+    loading: 'Ładowanie…',
+    loadingClips: 'Ładowanie wpisów…',
+    offline: 'Brak połączenia z siecią',
+    syncError: 'Błąd synchronizacji',
+    realtimeReconnecting: 'Dane dostępne · łączenie realtime…',
+    secureWarning: 'Połączenie nie jest szyfrowane. Kopiowanie, powiadomienia i instalacja aplikacji mogą być niedostępne. Otwórz MyClipboard przez HTTPS.',
+    notificationsEnable: 'Włącz powiadomienia',
+    notificationsOn: 'Powiadomienia włączone',
+    notificationsBlocked: 'Powiadomienia zablokowane',
+    typeFilter: 'Typ',
+    typeAll: 'Wszystkie',
+    typeImages: 'Obrazki',
+    typeFiles: 'Pliki',
+    results: '{visible} z {total}',
+    boardMenu: 'Zarządzaj kartą {name}',
+    manageBoard: 'Zarządzaj kartą: {name}',
+    saveName: 'Zapisz nazwę',
+    close: 'Zamknij',
+    moveLeft: 'W lewo',
+    moveRight: 'W prawo',
+    moveGroup: 'Zmień pozycję karty',
+    lockedBadge: 'Chroniona przed zmianami',
+    previewLoad: 'Pokaż podgląd linku',
+    previewPrivacy: 'Podgląd pobierze dane wskazanej strony',
+    previewFailed: 'Nie udało się pobrać podglądu',
+    openImage: 'Otwórz obraz w nowej karcie',
+    loadPreview: 'Wczytaj podgląd pliku',
+    newClipAnnounce: 'Nowy wpis w karcie {boardName}',
+    copyFallback: 'Skopiuj tekst z pola poniżej:',
+    boardUpdateError: 'Nie udało się zmienić karty',
+    boardDeleteError: 'Nie udało się usunąć karty',
+    addClip: 'Dodaj wpis',
+    clipsLabel: 'Wpisy',
+    loadMore: 'Wczytaj więcej',
+    loadedMore: 'Wczytano {count} kolejnych wpisów',
+    select: 'Zaznacz',
+    finishSelection: 'Zakończ zaznaczanie',
+    selectAllVisible: 'Zaznacz wszystkie wczytane',
+    selectedCount: 'Zaznaczono: {count}',
+    bulkDelete: 'Usuń zaznaczone',
+    bulkConfirm: 'Usunąć zaznaczone wpisy ({count})?',
+    bulkDeleted: 'Usunięto wpisy: {count}',
+    bulkError: 'Nie udało się usunąć zaznaczonych wpisów',
+    pinned: 'Przypięty',
+    pin: 'Przypnij',
+    unpin: 'Odepnij',
+    expiryAction: 'Wygasanie',
+    clipExpiryTitle: 'Wygasanie wpisu',
+    expiryNewDeadline: 'Nowy termin',
+    expiryUnchanged: 'Bez zmian',
+    expiryCurrentNever: 'Ten wpis nie wygasa.',
+    clipUnavailable: 'Wpis wygasł lub został usunięty.',
+    share: 'Udostępnij',
+    shareTitle: 'Wpis z MyClipboard',
+    shareDialogTitle: 'Udostępnij wpis',
+    shareDescription: 'Zeskanuj kod QR na innym urządzeniu albo skopiuj bezpośredni link.',
+    shareQrAlt: 'Kod QR prowadzący do tego wpisu',
+    shareQrLoading: 'Generowanie kodu QR…',
+    shareQrError: 'Nie udało się wczytać kodu QR.',
+    shareLinkLabel: 'Link do wpisu',
+    nativeShare: 'Udostępnij systemowo',
+    copyLink: 'Kopiuj link',
+    shareError: 'Nie udało się udostępnić linku',
+    storage: 'Pamięć',
+    storageTitle: 'Pamięć i konserwacja',
+    storageLoading: 'Ładowanie informacji o pamięci…',
+    storageUsed: 'Użyto {used} z {max} ({percent}%)',
+    boardsCount: 'Karty',
+    clipsCount: 'Wpisy',
+    connectionsCount: 'Połączenia na żywo',
+    perBoardLimit: 'Limit wpisów na kartę',
+    totalLimit: 'Łączny limit wpisów',
+    refresh: 'Odśwież',
+    exportBackup: 'Eksportuj metadane',
+    exportNote: 'Eksport nie zawiera plików. Pełny backup wolumenu opisano w dokumentacji wdrożenia.',
+    cleanupTitle: 'Porządkowanie',
+    cleanupScope: 'Zakres',
+    currentBoardScope: 'Bieżąca karta',
+    allBoardsScope: 'Wszystkie karty',
+    olderThan: 'Starsze niż',
+    daysCount: '{count} dni',
+    cleanupPreview: 'Sprawdź, co zostanie usunięte',
+    cleanupPreviewResult: 'Do usunięcia: {count} elementów · możliwe do odzyskania: {bytes}',
+    cleanupBreakdown: 'Karty: {boards} · wpisy: {clips} · osierocone pliki: {orphans}',
+    cleanupConfirm: 'Potwierdź usunięcie',
+    cleanupConfirmPrompt: 'Trwale usunąć {count} elementów i odzyskać około {bytes}?',
+    cleanupDone: 'Usunięto {count} elementów · odzyskano {bytes}',
+    cleanupError: 'Nie udało się wykonać porządkowania',
+    statusError: 'Nie udało się pobrać informacji o pamięci',
+  },
+  en: {
+    defaultBoard: 'Clipboard',
+    boardPassword: 'Private room',
+    boardPasswordPrompt: "Enter this room's password. Other people still cannot see it.",
+    roomPasswordLabel: 'New room password',
+    saveRoomPassword: 'Change room password',
+    roomPasswordSaved: 'Room password updated',
+    roomPasswordTooShort: 'Room password must be at least 4 characters',
+    loginUsername: 'Username',
+    loginPassword: 'Password',
+    loginBtn: 'Login',
+    logoutBtn: 'Logout',
+    invalidCredentials: 'Invalid credentials',
+    subtitle: 'shared clipboard',
+    placeholder: 'Type or paste text here...',
+    hint: 'Ctrl+Enter = send \u00a0|\u00a0 Ctrl+V = paste image',
+    draftOffline: 'Draft saved locally — send it when the connection returns.',
+    send: 'Send',
+    dropHere: 'Drop image here',
+    newTab: '+ New tab',
+    deleteTab: 'Delete tab',
+    confirmDelete: 'Delete this tab and all its entries?',
+    tabNamePrompt: 'New tab name:',
+    empty: 'No entries. Add text, an image, or a file above.',
+    image: 'Image',
+    text: 'Text',
+    copy: 'Copy',
+    download: 'Download',
+    downloading: 'Downloading…',
+    saveToFiles: 'Save to Files',
+    downloadFailed: 'Could not download the file. Try again.',
+    saveInSafari: 'Open this clip in Safari to download the file.',
+    delete: 'Delete',
+    copied: 'Copied!',
+    copyFailed: 'Failed to copy',
+    sendError: 'Send error: {message}',
+    deleteError: 'Delete error',
+    justNow: 'just now',
+    minutesAgo: '{count} min ago',
+    hoursAgo: '{count} hrs ago',
+    daysAgo: '{count} days ago',
+    connected: 'Connected',
+    reconnecting: 'Disconnected \u2013 reconnecting...',
+    file: 'File',
+    attachFile: 'Attach file',
+    uploading: 'Uploading...',
+    uploadFailed: 'Upload failed',
+    retry: 'Retry',
+    payloadTooLarge: 'File is too large',
+    payloadTooLargeWithLimit: 'File is too large (max {maxSize})',
+    pastedImage: 'Pasted image',
+    dropHereFiles: 'Drop files here',
+    newTabTitle: 'New tab',
+    boardNameLabel: 'Name',
+    expiresLabel: 'Expires after',
+    expiresNever: 'Never',
+    expires1h: '1 hour',
+    expires24h: '24 hours',
+    expires7d: '7 days',
+    expires30d: '30 days',
+    create: 'Create',
+    cancel: 'Cancel',
+    expiresIn: 'Expires {time}',
+    notificationNewClip: 'New clip in {boardName}',
+    showMore: 'Show more',
+    showLess: 'Show less',
+    sure: 'Sure?',
+    lock: 'Lock',
+    unlock: 'Unlock',
+    unlockTitle: 'Unlock tab',
+    unlockPrompt: 'Type "{name}" to unlock:',
+    boardLocked: 'Board is locked',
+    themeAuto: 'Auto',
+    themeDark: 'Dark',
+    themeLight: 'Light',
+    themeToggleLabel: 'Toggle theme',
+    settings: 'Settings',
+    expiryMinutes: '{count} min',
+    expiryHours: '{count}h',
+    expiryDays: '{count}d',
+    searchPlaceholder: 'Search clips',
+    noSearchResults: 'No matches.',
+    edit: 'Edit',
+    save: 'Save',
+    link: 'Link',
+    linkCopied: 'Link copied',
+    editError: 'Edit failed',
+    loading: 'Loading…',
+    loadingClips: 'Loading clips…',
+    offline: 'No network connection',
+    syncError: 'Sync failed',
+    realtimeReconnecting: 'Data available · reconnecting realtime…',
+    secureWarning: 'This connection is not encrypted. Copying, notifications, and app installation may be unavailable. Open MyClipboard over HTTPS.',
+    notificationsEnable: 'Enable notifications',
+    notificationsOn: 'Notifications enabled',
+    notificationsBlocked: 'Notifications blocked',
+    typeFilter: 'Type',
+    typeAll: 'All',
+    typeImages: 'Images',
+    typeFiles: 'Files',
+    results: '{visible} of {total}',
+    boardMenu: 'Manage tab {name}',
+    manageBoard: 'Manage tab: {name}',
+    saveName: 'Save name',
+    close: 'Close',
+    moveLeft: 'Move left',
+    moveRight: 'Move right',
+    moveGroup: 'Change tab position',
+    lockedBadge: 'Protected from changes',
+    previewLoad: 'Show link preview',
+    previewPrivacy: 'Preview will fetch data from the linked website',
+    previewFailed: 'Could not load preview',
+    openImage: 'Open image in a new tab',
+    loadPreview: 'Load file preview',
+    newClipAnnounce: 'New clip in tab {boardName}',
+    copyFallback: 'Copy the text from the field below:',
+    boardUpdateError: 'Could not update tab',
+    boardDeleteError: 'Could not delete tab',
+    addClip: 'Add clip',
+    clipsLabel: 'Clips',
+    loadMore: 'Load more',
+    loadedMore: 'Loaded {count} more clips',
+    select: 'Select',
+    finishSelection: 'Finish selecting',
+    selectAllVisible: 'Select all loaded clips',
+    selectedCount: 'Selected: {count}',
+    bulkDelete: 'Delete selected',
+    bulkConfirm: 'Delete the selected clips ({count})?',
+    bulkDeleted: 'Deleted clips: {count}',
+    bulkError: 'Could not delete selected clips',
+    pinned: 'Pinned',
+    pin: 'Pin',
+    unpin: 'Unpin',
+    expiryAction: 'Expiry',
+    clipExpiryTitle: 'Clip expiry',
+    expiryNewDeadline: 'New expiry',
+    expiryUnchanged: 'No change',
+    expiryCurrentNever: 'This clip does not expire.',
+    clipUnavailable: 'This clip has expired or was deleted.',
+    share: 'Share',
+    shareTitle: 'MyClipboard clip',
+    shareDialogTitle: 'Share clip',
+    shareDescription: 'Scan the QR code on another device or copy the direct link.',
+    shareQrAlt: 'QR code linking to this clip',
+    shareQrLoading: 'Generating QR code…',
+    shareQrError: 'Could not load the QR code.',
+    shareLinkLabel: 'Clip link',
+    nativeShare: 'Share with device',
+    copyLink: 'Copy link',
+    shareError: 'Could not share the link',
+    storage: 'Storage',
+    storageTitle: 'Storage and maintenance',
+    storageLoading: 'Loading storage information…',
+    storageUsed: 'Used {used} of {max} ({percent}%)',
+    boardsCount: 'Boards',
+    clipsCount: 'Clips',
+    connectionsCount: 'Realtime connections',
+    perBoardLimit: 'Clip limit per board',
+    totalLimit: 'Total clip limit',
+    refresh: 'Refresh',
+    exportBackup: 'Export metadata',
+    exportNote: 'Includes private room text, but not files or credentials. Back up the entire data directory for a full restore.',
+    cleanupTitle: 'Cleanup',
+    cleanupScope: 'Scope',
+    currentBoardScope: 'Current board',
+    allBoardsScope: 'All boards',
+    olderThan: 'Older than',
+    daysCount: '{count} days',
+    cleanupPreview: 'Check what will be deleted',
+    cleanupPreviewResult: 'To delete: {count} items · potentially reclaim: {bytes}',
+    cleanupBreakdown: 'Boards: {boards} · clips: {clips} · orphan files: {orphans}',
+    cleanupConfirm: 'Confirm deletion',
+    cleanupConfirmPrompt: 'Permanently delete {count} items and reclaim about {bytes}?',
+    cleanupDone: 'Deleted {count} items · reclaimed {bytes}',
+    cleanupError: 'Cleanup failed',
+    statusError: 'Could not load storage information',
   }
-  const res = await fetch('/api' + path, opts);
-  if (!res.ok) {
-    let message = '';
-    const contentType = res.headers.get('content-type') || '';
-    try {
-      if (contentType.includes('application/json')) {
-        const data = await res.json();
-        message = data.error || data.message || '';
-      } else {
-        message = (await res.text()).trim();
-      }
-    } catch {}
-    if (res.status === 413) {
-      const maxSize = message.match(/\(max ([^)]+)\)/i)?.[1];
-      message = maxSize
-        ? t.payloadTooLargeWithLimit.replace('%s', maxSize)
-        : t.payloadTooLarge;
-    }
-    if (!message) message = res.statusText || `HTTP ${res.status}`;
-    throw new Error(message);
-  }
-  return res.json();
+};
+
+const supportedLanguages = Object.keys(i18n);
+const lang = normalizeLanguage(new URLSearchParams(location.search).get('lang')) || 'en';
+const clipDateFormatter = new Intl.DateTimeFormat(lang, { dateStyle: 'long', timeStyle: 'medium' });
+document.documentElement.lang = lang;
+var currentUser = null;
+
+function normalizeLanguage(value) {
+  if (!value) return null;
+  const normalized = value.toLowerCase();
+  const base = normalized.split('-')[0];
+  if (supportedLanguages.includes(normalized)) return normalized;
+  if (supportedLanguages.includes(base)) return base;
+  return null;
 }
 
-// --- Login ---
-
-async function checkSession() {
-  try {
-    const data = await api('GET', '/auth/me');
-    if (data.user) {
-      currentUser = data.user;
-      isLoggedIn = true;
-      return true;
-    }
-  } catch {}
-  return false;
+function t(key, params = {}) {
+  const template = (i18n[lang] || i18n.en)[key] || key;
+  return Object.entries(params).reduce((text, [name, value]) => {
+    return text.replaceAll(`{${name}}`, value == null ? '' : String(value));
+  }, template);
 }
 
-function showApp() {
-  $('#login-screen').classList.add('hidden');
-  $('#app').classList.remove('hidden');
-  if (currentUser && currentUser.role === 'admin') {
-    $('#admin-btn').classList.remove('hidden');
-  } else {
-    $('#admin-btn').classList.add('hidden');
-  }
-  updateStaticTexts();
-  connectWS();
-  loadBoards().catch(() => { logout(); showToast('Session error. Please login again.'); });
-  loadClips().catch(() => {});
-}
-
-function showLogin() {
-  $('#login-screen').classList.remove('hidden');
-  $('#app').classList.add('hidden');
-  $('#login-username').focus();
-}
-
-async function login(username, password) {
-  const data = await api('POST', '/auth/login', { username, password });
-  currentUser = data.user;
-  isLoggedIn = true;
-  $('#login-error').classList.add('hidden');
-  try {
-    showApp();
-  } catch (e) {
-    console.error('showApp failed:', e);
-    showToast('Login succeeded but app failed to load. Refresh the page.');
-  }
-}
-
-function logout() {
-  api('POST', '/auth/logout').catch(() => {});
-  currentUser = null;
-  isLoggedIn = false;
-  if (ws) {
-    ws.close();
-    ws = null;
-  }
-  boards = [];
-  clips = [];
-  renderedClipIds.clear();
-  renderedBoardIds.clear();
-  showLogin();
+function updateStaticTexts() {
+  $('.subtitle').textContent = t('subtitle');
+  $('.skip-link').textContent = lang === 'pl' ? 'Przejdź do treści' : 'Skip to content';
+  $('#text-input').placeholder = t('placeholder');
+  $('.hint').textContent = t('hint');
+  $('#send-btn').textContent = t('send');
+  $('.drop-overlay-content p').textContent = t('dropHereFiles');
+  $('#file-btn').textContent = t('attachFile');
+  $('#search-input').placeholder = t('searchPlaceholder');
+  $('#add-board-btn').textContent = t('newTab');
+  $('#add-board-btn').setAttribute('aria-label', t('newTab').replace(/^\+\s*/, ''));
+  $('#header-menu-toggle').setAttribute('aria-label', t('settings'));
+  $('#retry-btn').textContent = t('retry');
+  $('#type-filter-label').textContent = t('typeFilter');
+  const filter = $('#type-filter');
+  filter.options[0].textContent = t('typeAll');
+  filter.options[1].textContent = t('text');
+  filter.options[2].textContent = t('typeImages');
+  filter.options[3].textContent = t('typeFiles');
+  $('#composer-heading').textContent = t('addClip');
+  $('#clips').setAttribute('aria-label', t('clipsLabel'));
+  // Modal texts
+  $('#modal-title').textContent = t('newTabTitle');
+  $('#modal-name-label').textContent = t('boardNameLabel');
+  $('#unlock-name-label').textContent = t('boardNameLabel');
+  $('#modal-expires-label').textContent = t('expiresLabel');
+  $('#modal-cancel').textContent = t('cancel');
+  $('#modal-create').textContent = t('create');
+  const sel = $('#modal-expires');
+  sel.options[0].textContent = t('expiresNever');
+  sel.options[1].textContent = t('expires1h');
+  sel.options[2].textContent = t('expires24h');
+  sel.options[3].textContent = t('expires7d');
+  sel.options[4].textContent = t('expires30d');
+  $('#manage-name-label').textContent = t('boardNameLabel');
+  $('#manage-save').textContent = t('saveName');
+  $('#manage-left').textContent = `← ${t('moveLeft')}`;
+  $('#manage-right').textContent = `${t('moveRight')} →`;
+  $('.move-actions').setAttribute('aria-label', t('moveGroup'));
+  $('#manage-delete').textContent = t('deleteTab');
+  $('#manage-close').textContent = t('close');
+  if ($('#manage-password-label')) $('#manage-password-label').textContent = t('roomPasswordLabel');
+  if ($('#manage-password-save')) $('#manage-password-save').textContent = t('saveRoomPassword');
+  $('#selection-toggle').textContent = t('select');
+  $('#select-all-label').textContent = t('selectAllVisible');
+  $('#bulk-delete').textContent = t('bulkDelete');
+  $('#load-more').textContent = t('loadMore');
+  $('#clip-expiry-title').textContent = t('clipExpiryTitle');
+  $('#clip-expiry-label').textContent = t('expiryNewDeadline');
+  $('#clip-expiry-cancel').textContent = t('cancel');
+  $('#clip-expiry-save').textContent = t('save');
+  const expiry = $('#clip-expiry-value');
+  expiry.options[0].textContent = t('expiryUnchanged');
+  expiry.options[1].textContent = t('expiresNever');
+  expiry.options[2].textContent = t('expires1h');
+  expiry.options[3].textContent = t('expires24h');
+  expiry.options[4].textContent = t('expires7d');
+  expiry.options[5].textContent = t('expires30d');
+  $('#share-title').textContent = t('shareDialogTitle');
+  $('#share-description').textContent = t('shareDescription');
+  $('#share-qr').alt = t('shareQrAlt');
+  $('#share-link-label').textContent = t('shareLinkLabel');
+  $('#share-native').textContent = t('nativeShare');
+  $('#share-copy').textContent = t('copyLink');
+  $('#share-close').textContent = t('close');
+  $('#storage-btn').textContent = t('storage');
+  $('#storage-title').textContent = t('storageTitle');
+  $('#storage-refresh').textContent = t('refresh');
+  $('#storage-export').textContent = t('exportBackup');
+  $('#storage-backup-note').textContent = t('exportNote');
+  $('#cleanup-title').textContent = t('cleanupTitle');
+  $('#cleanup-scope-label').textContent = t('cleanupScope');
+  $('#cleanup-scope').options[0].textContent = t('currentBoardScope');
+  $('#cleanup-scope').options[1].textContent = t('allBoardsScope');
+  $('#cleanup-age-label').textContent = t('olderThan');
+  $('#cleanup-age').options[0].textContent = t('daysCount', { count: 7 });
+  $('#cleanup-age').options[1].textContent = t('daysCount', { count: 30 });
+  $('#cleanup-age').options[2].textContent = t('daysCount', { count: 90 });
+  $('#cleanup-preview').textContent = t('cleanupPreview');
+  $('#cleanup-confirm').textContent = t('cleanupConfirm');
+  $('#storage-close').textContent = t('close');
 }
 
 // --- Dark mode ---
 
-let themeMode = localStorage.getItem('myclipboard-theme') || 'auto';
+let themeMode = localStorage.getItem('wklejka-theme') || 'auto';
 
 function applyTheme() {
   if (themeMode === 'auto') {
@@ -201,6 +472,7 @@ function applyTheme() {
     document.documentElement.dataset.theme = themeMode;
   }
   updateThemeToggle();
+  // Update theme-color meta for standalone PWA status bar
   const isDark = document.documentElement.dataset.theme === 'dark';
   document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
     meta.setAttribute('content', isDark ? '#1e293b' : '#ffffff');
@@ -215,136 +487,730 @@ function toggleTheme() {
   const order = ['auto', 'dark', 'light'];
   themeMode = order[(order.indexOf(themeMode) + 1) % 3];
   if (themeMode === 'auto') {
-    localStorage.removeItem('myclipboard-theme');
+    localStorage.removeItem('wklejka-theme');
   } else {
-    localStorage.setItem('myclipboard-theme', themeMode);
+    localStorage.setItem('wklejka-theme', themeMode);
   }
   applyTheme();
 }
 
 function updateThemeToggle() {
-  const labels = { auto: 'Auto', dark: 'Dark', light: 'Light' };
-  const loginToggle = $('#theme-toggle');
-  const mainToggle = $('#theme-toggle-main');
-  if (loginToggle) loginToggle.textContent = labels[themeMode];
-  if (mainToggle) mainToggle.textContent = labels[themeMode];
-}
-
-function updateStaticTexts() {
-  $('.subtitle').textContent = t.subtitle;
-  $('#text-input').placeholder = t.placeholder;
-  $('.hint').textContent = t.hint;
-  $('#send-btn').textContent = t.send;
-  $('.drop-overlay-content p').textContent = t.dropHereFiles;
-  $('#file-btn').textContent = t.attachFile;
-  $('#modal-title').textContent = t.newTabTitle;
-  $('#modal-name-label').textContent = t.boardNameLabel;
-  $('#modal-expires-label').textContent = t.expiresLabel;
-  $('#modal-cancel').textContent = t.cancel;
-  $('#modal-create').textContent = t.create;
-  const sel = $('#modal-expires');
-  sel.options[0].textContent = t.expiresNever;
-  sel.options[1].textContent = t.expires1h;
-  sel.options[2].textContent = t.expires24h;
-  sel.options[3].textContent = t.expires7d;
-  sel.options[4].textContent = t.expires30d;
-  $('#logout-btn').title = t.logoutBtn;
-  $('#login-subtitle').textContent = t.subtitle;
-  $('#login-username-label').textContent = t.loginUsername;
-  $('#login-password-label').textContent = t.loginPassword;
-  $('#login-btn').textContent = t.loginBtn;
-  $('#admin-title').textContent = t.adminTitle;
-  const userTabBtn = document.querySelector('.admin-tab[data-tab="users"]');
-  const settingsTabBtn = document.querySelector('.admin-tab[data-tab="settings"]');
-  if (userTabBtn) userTabBtn.textContent = t.usersTab;
-  if (settingsTabBtn) settingsTabBtn.textContent = t.settingsTab;
-  $('#users-list-title').textContent = t.usersListTitle;
-  $('#add-user-btn').textContent = t.addUser;
-  $('#reset-db-title') && ($('#reset-db-title').textContent = t.resetDbTitle);
-  $('#reset-db-desc').textContent = t.resetDbDesc;
-  $('#reset-db-btn').textContent = t.resetDbBtn;
-  $('#backup-db-btn').textContent = t.backupDb;
-  $('#clear-default-btn').textContent = t.clearDefaultBoard;
+  const btn = $('#theme-toggle');
+  if (!btn) return;
+  const labels = { auto: t('themeAuto'), dark: t('themeDark'), light: t('themeLight') };
+  btn.textContent = labels[themeMode];
+  btn.setAttribute('aria-label', `${t('themeToggleLabel')}: ${labels[themeMode]}`);
 }
 
 // --- State ---
 
 let boards = [];
+
+function mergeBoardFromEvent(existing, incoming, { unlocksRevoked = false } = {}) {
+  if (!incoming) return existing;
+  return {
+    ...(existing || {}),
+    ...incoming,
+    unlocked: unlocksRevoked ? false : Boolean(existing?.unlocked),
+  };
+}
 let currentBoardId = 'default';
 let clips = [];
 let ws;
+let wsOpenedOnce = false;
+let syncPromise = null;
+let syncQueued = false;
+let lastSyncAt = 0;
+let clipStateVersion = 0;
+let loadClipsRequestId = 0;
+let loadedClipsQueryKey = null;
 const unreadCounts = {};
 let hiddenClipCount = 0;
 let isDraggingTab = false;
 let renderedClipIds = new Set();
 let renderedBoardIds = new Set();
 const linkPreviewCache = new Map();
+let searchQuery = '';
+let focusedClipHash = '';
+let clipTypeFilter = 'all';
+let wsReconnectTimer = null;
+let manageBoardId = null;
+let initialClipsLoaded = false;
+let initialBoardsLoaded = false;
+const CLIPS_PAGE_SIZE = 50;
+let nextClipsCursor = null;
+let totalClips = 0;
+let clipsLoadingMore = false;
+let searchDebounceTimer = null;
+let wsReconcileTimer = null;
+let wsReconcileFocus = null;
+let selectionMode = false;
+const selectedClipIds = new Set();
+let bulkDeleteLimit = 100;
+let expiryClipContext = null;
+const textSendInFlightBoards = new Set();
+let shareClipContext = null;
+let cleanupPreviewState = null;
+const dialogOpeners = new WeakMap();
+const dialogFocusFallbacks = new WeakMap();
+const connectionState = {
+  api: 'loading',
+  ws: 'connecting',
+  message: '',
+};
+const DRAFTS_STORAGE_KEY = 'wklejka-drafts-v1';
+const uploadTasks = new Map();
+const activeDownloadButtons = new Map();
+let filePickerBoardId = null;
+
+const drafts = (function readDrafts() {
+  try {
+    const value = JSON.parse(localStorage.getItem(DRAFTS_STORAGE_KEY) || '{}');
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  } catch {
+    return {};
+  }
+})();
+
+function draftFor(boardId) {
+  return typeof drafts[boardId] === 'string' ? drafts[boardId] : '';
+}
+
+function saveDraft(boardId, value) {
+  if (!boardId) return;
+  if (value) drafts[boardId] = value;
+  else delete drafts[boardId];
+  try {
+    localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(drafts));
+  } catch {
+    // A draft remaining in memory is still preferable to clearing the editor.
+  }
+}
+
+function restoreDraft(boardId) {
+  const textarea = $('#text-input');
+  textarea.value = draftFor(boardId);
+  textarea.style.height = 'auto';
+  textarea.style.height = Math.min(textarea.scrollHeight, 300) + 'px';
+  updateComposerState();
+}
+
+function selectBoard(boardId, { clearHash = true, scrollToTop = true } = {}) {
+  const board = boards.find(item => item.id === boardId);
+  if (board?.hasPassword && !board.unlocked) {
+    openBoardPasswordModal(boardId);
+    return false;
+  }
+  if (!boardId || boardId === currentBoardId) return false;
+  clearTimeout(searchDebounceTimer);
+  saveDraft(currentBoardId, $('#text-input').value);
+  setSelectionMode(false);
+  currentBoardId = boardId;
+  clips = [];
+  loadedClipsQueryKey = null;
+  totalClips = 0;
+  nextClipsCursor = null;
+  restoreDraft(boardId);
+  renderUploads();
+  if (clearHash && location.hash.startsWith('#clip=')) {
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+  unreadCounts[boardId] = 0;
+  updateTitle();
+  renderTabs();
+  renderBoardSummary();
+  loadClips(boardId).catch(error => {
+    if (isBoardPasswordRequired(error)) {
+      openBoardPasswordModal(boardId);
+      return;
+    }
+    showToast(error.message || t('syncError'));
+  });
+  if (scrollToTop) {
+    requestAnimationFrame(() => $('#main-content').scrollIntoView({ block: 'start' }));
+  }
+  return true;
+}
+
+function renderConnectionStatus() {
+  const status = $('#status');
+  const text = $('#status-text');
+  const retry = $('#retry-btn');
+  if (!status || !text || !retry) return;
+
+  let mode = 'online';
+  let label = t('connected');
+  if (!navigator.onLine) {
+    mode = 'offline';
+    label = t('offline');
+  } else if (connectionState.api === 'loading') {
+    mode = 'connecting';
+    label = t('loading');
+  } else if (connectionState.api === 'error') {
+    mode = 'error';
+    label = connectionState.message || t('syncError');
+  } else if (connectionState.ws !== 'online') {
+    mode = 'connecting';
+    label = t('realtimeReconnecting');
+  }
+
+  status.className = `connection-status ${mode}`;
+  status.querySelector('.status-dot')?.removeAttribute('hidden');
+  text.removeAttribute('hidden');
+  text.textContent = label;
+  status.title = label;
+  retry.hidden = mode === 'online' || connectionState.api === 'loading';
+}
+
+function setApiState(state, message = '') {
+  connectionState.api = state;
+  connectionState.message = message;
+  renderConnectionStatus();
+}
+
+function setWsState(state) {
+  connectionState.ws = state;
+  renderConnectionStatus();
+}
+
+function announce(message) {
+  const region = $('#realtime-announcer');
+  if (!region) return;
+  region.textContent = '';
+  requestAnimationFrame(() => { region.textContent = message; });
+}
+
+function showSecureContextWarning() {
+  const warning = $('#secure-warning');
+  const loopback = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(location.hostname);
+  const shouldWarn = !window.isSecureContext && !loopback;
+  warning.hidden = !shouldWarn;
+  if (shouldWarn) warning.textContent = t('secureWarning');
+}
+
+function updateNotificationButton() {
+  const button = $('#notification-btn');
+  if (!button) return;
+  if (!('Notification' in window) || !window.isSecureContext) {
+    button.hidden = true;
+    return;
+  }
+  button.hidden = false;
+  if (Notification.permission === 'granted') {
+    button.textContent = t('notificationsOn');
+    button.disabled = true;
+  } else if (Notification.permission === 'denied') {
+    button.textContent = t('notificationsBlocked');
+    button.disabled = true;
+  } else {
+    button.textContent = t('notificationsEnable');
+    button.disabled = false;
+  }
+}
+
+function setHeaderToolsOpen(open) {
+  const tools = $('#header-tools');
+  const toggle = $('#header-menu-toggle');
+  tools.classList.toggle('is-open', open);
+  toggle.setAttribute('aria-expanded', String(open));
+}
+
+function renderBoardSummary() {
+  const board = boards.find(item => item.id === currentBoardId);
+  if (!board) return;
+  const name = board.id === 'default' ? t('defaultBoard') : board.name;
+  $('#board-heading').textContent = name;
+  const locked = !!board.locked;
+  $('#text-input').readOnly = false;
+  $('#text-input').placeholder = t('placeholder');
+  updateComposerState();
+  if (locked && selectionMode) {
+    selectionMode = false;
+    selectedClipIds.clear();
+  }
+  renderSelectionControls();
+  const badges = $('#board-badges');
+  badges.innerHTML = '';
+  if (locked) {
+    const badge = document.createElement('span');
+    badge.className = 'board-badge';
+    badge.textContent = `🔒 ${t('lockedBadge')}`;
+    badges.appendChild(badge);
+  }
+  const expiry = boardTooltip(board);
+  if (expiry) {
+    const badge = document.createElement('span');
+    badge.className = 'board-badge';
+    badge.textContent = expiry;
+    badges.appendChild(badge);
+  }
+}
+
+function updateComposerState() {
+  const board = boards.find(item => item.id === currentBoardId);
+  const online = navigator.onLine;
+  const hasText = !!$('#text-input').value.trim();
+  $('#send-btn').disabled = !online || !hasText || textSendInFlightBoards.has(currentBoardId);
+  $('#file-btn').disabled = !online || !board;
+  const hint = $('#composer-hint');
+  hint.textContent = online ? t('hint') : t('draftOffline');
+  hint.dataset.mode = online ? 'shortcut' : 'offline';
+}
+
+// --- API helpers ---
+
+function normalizeApiErrorMessage(status, statusText, message) {
+  let nextMessage = message || '';
+  if (status === 413) {
+    const maxSize = nextMessage.match(/\(max ([^)]+)\)/i)?.[1];
+    nextMessage = maxSize ? t('payloadTooLargeWithLimit', { maxSize }) : t('payloadTooLarge');
+  }
+  return nextMessage || statusText || `HTTP ${status}`;
+}
+
+function apiError(status, statusText, message, code) {
+  const error = new Error(normalizeApiErrorMessage(status, statusText, message));
+  error.status = status;
+  error.code = code || '';
+  return error;
+}
+
+function isBoardPasswordRequired(error) {
+  return error?.code === 'BOARD_PASSWORD_REQUIRED' || error?.status === 403;
+}
+
+async function api(method, path, body) {
+  const opts = { method, headers: {}, credentials: 'include' };
+  if (body !== undefined) {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  }
+  const res = await fetch('/api' + path, opts);
+  if (!res.ok) {
+    let message = '';
+    let code = '';
+    const contentType = res.headers.get('content-type') || '';
+    try {
+      if (contentType.includes('application/json')) {
+        const data = await res.json();
+        message = data.error || data.message || '';
+        code = data.code || '';
+      } else {
+        message = (await res.text()).trim();
+      }
+    } catch {
+      // Keep the HTTP status fallback when an error response cannot be parsed.
+    }
+    throw apiError(res.status, res.statusText, message, code);
+  }
+  return res.json();
+}
+
+function uploadRequest(task, onProgress) {
+  let xhr;
+  const promise = new Promise((resolve, reject) => {
+    xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/boards/' + encodeURIComponent(task.boardId) + '/uploads');
+    xhr.withCredentials = true;
+    xhr.setRequestHeader('Content-Type', task.blob.type || 'application/octet-stream');
+    xhr.setRequestHeader('X-Clip-Type', task.type);
+    if (task.originalName) {
+      xhr.setRequestHeader('X-Original-Name', encodeURIComponent(task.originalName));
+    }
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && onProgress) onProgress(event.loaded / event.total);
+    };
+    xhr.onload = () => {
+      const contentType = xhr.getResponseHeader('content-type') || '';
+      let parsed = null;
+      if (contentType.includes('application/json') && xhr.responseText) {
+        try {
+          parsed = JSON.parse(xhr.responseText);
+        } catch {
+          // A non-JSON upload error is handled from the raw response below.
+        }
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(parsed);
+        return;
+      }
+      const message = parsed?.error || parsed?.message || xhr.responseText.trim();
+      reject(new Error(normalizeApiErrorMessage(xhr.status, xhr.statusText, message)));
+    };
+    xhr.onerror = () => reject(new Error(lang === 'pl' ? 'Błąd sieci' : 'Network error'));
+    xhr.onabort = () => reject(Object.assign(new Error(lang === 'pl' ? 'Anulowano' : 'Cancelled'), { aborted: true }));
+    xhr.send(task.blob);
+  });
+  return { promise, abort: () => xhr?.abort() };
+}
+
+function stripTokenFromUrl() {
+  const params = new URLSearchParams(location.search);
+  if (!params.has('token')) return;
+  params.delete('token');
+  const query = params.toString();
+  history.replaceState(null, '', location.pathname + (query ? `?${query}` : '') + location.hash);
+}
 
 // --- Data operations ---
 
-async function loadBoards() {
-  boards = await api('GET', '/boards');
-  renderedBoardIds = new Set(boards.map(b => b.id));
-  renderTabs();
+let roomAccessVersion = 0;
+
+function revokeRoomAccess(boardId) {
+  roomAccessVersion++;
+  if (boardPasswordBoardId === boardId) pendingUnlock = null;
+  if (shareClipContext?.boardId === boardId) closeShareModal();
+  if (expiryClipContext?.boardId === boardId) closeClipExpiryModal();
+  if (currentBoardId !== boardId) return;
+
+  // Discard private content synchronously, before any network request.
+  clearTimeout(wsReconcileTimer);
+  wsReconcileFocus = null;
+  for (const clip of clips) activeDownloadButtons.delete(clip.id);
+  clips = [];
+  $('#clips').replaceChildren();
+  selectBoard('default');
+  openBoardPasswordModal(boardId);
 }
 
-async function loadClips() {
+async function loadBoards() {
+  const version = roomAccessVersion;
+  const fresh = await api('GET', '/boards');
+  if (version !== roomAccessVersion) return false;
+  boards = fresh;
+  initialBoardsLoaded = true;
+  const boardIds = new Set(boards.map(b => b.id));
+  Object.keys(unreadCounts).forEach((id) => {
+    if (!boardIds.has(id)) delete unreadCounts[id];
+  });
+  const target = clipTargetFromHash();
+  const targetBoard = target && boards.find(board => board.id === target.boardId);
+  if (targetBoard && (!targetBoard.hasPassword || targetBoard.unlocked)) {
+    currentBoardId = target.boardId;
+  }
+  if (boards.length && !boards.some(b => b.id === currentBoardId)) {
+    currentBoardId = boards[0].id;
+  }
+  const current = boards.find(board => board.id === currentBoardId);
+  if (current?.hasPassword && !current.unlocked) {
+    revokeRoomAccess(current.id);
+    return false; // selectBoard already started the shared board load.
+  }
+  renderedBoardIds = new Set(boards.map(b => b.id));
+  renderTabs();
+  renderBoardSummary();
+  restoreDraft(currentBoardId);
+  renderUploads();
+  return true;
+}
+
+function clipsQueryKey(boardId = currentBoardId) {
+  return `${boardId}\n${searchQuery}\n${clipTypeFilter}`;
+}
+
+function clipsRequestPath(boardId, cursor = null) {
+  const params = new URLSearchParams({ limit: String(CLIPS_PAGE_SIZE) });
+  if (cursor) params.set('cursor', cursor);
+  if (searchQuery) params.set('q', searchQuery);
+  if (clipTypeFilter !== 'all') params.set('type', clipTypeFilter);
+  return '/boards/' + encodeURIComponent(boardId) + '/clips?' + params.toString();
+}
+
+function renderPagination() {
+  const button = $('#load-more');
+  button.textContent = clipsLoadingMore ? t('loading') : t('loadMore');
+  button.disabled = clipsLoadingMore;
+  button.hidden = !nextClipsCursor && !clipsLoadingMore;
+}
+
+async function loadClips(boardId = currentBoardId, { append = false } = {}) {
+  const requestId = ++loadClipsRequestId;
+  const version = clipStateVersion;
+  const cursor = append ? nextClipsCursor : null;
+  if (append && !cursor) return 0;
+  const queryKey = clipsQueryKey(boardId);
+  const canKeepCurrentView = !append && loadedClipsQueryKey === queryKey;
+  if (!append) {
+    selectionMode = false;
+    selectedClipIds.clear();
+    if (!canKeepCurrentView) {
+      clips = [];
+      loadedClipsQueryKey = null;
+      totalClips = 0;
+      nextClipsCursor = null;
+    }
+  }
+  const container = $('#clips');
+  container.setAttribute('aria-busy', 'true');
+  clipsLoadingMore = append;
+  renderPagination();
+  if (!append && !canKeepCurrentView && boardId === currentBoardId) {
+    const loading = document.createElement('li');
+    loading.className = 'empty-state';
+    loading.textContent = t('loadingClips');
+    container.replaceChildren(loading);
+  }
   try {
-    clips = await api('GET', '/boards/' + currentBoardId + '/clips');
+    const page = await api('GET', clipsRequestPath(boardId, cursor));
+    if (requestId !== loadClipsRequestId || boardId !== currentBoardId || queryKey !== clipsQueryKey(boardId)) return 0;
+    if (version !== clipStateVersion) return loadClips(boardId, { append: false });
+    if (!page || !Array.isArray(page.items)) throw new Error(t('syncError'));
+    const existingIds = new Set(append ? clips.map(clip => clip.id) : []);
+    const newItems = page.items.filter(clip => !existingIds.has(clip.id));
+    clips = append ? [...clips, ...newItems] : newItems;
+    loadedClipsQueryKey = queryKey;
+    nextClipsCursor = page.nextCursor || null;
+    totalClips = Number.isSafeInteger(page.total) ? page.total : clips.length;
+    initialClipsLoaded = true;
+    container.setAttribute('aria-busy', 'false');
     renderedClipIds.clear();
     renderClips();
-  } catch (e) {
-    if (e.message.includes('password')) {
-      openBoardPasswordModal(currentBoardId);
+    focusClipFromHash();
+    if (append && newItems.length) announce(t('loadedMore', { count: newItems.length }));
+    return newItems.length;
+  } catch (error) {
+    if (requestId !== loadClipsRequestId || boardId !== currentBoardId) return 0;
+    if (isBoardPasswordRequired(error) && boardId !== 'default') {
+      const board = boards.find(item => item.id === boardId);
+      if (board) board.unlocked = false;
+      revokeRoomAccess(boardId);
+      return 0;
+    } else if (!append && !canKeepCurrentView
+      && requestId === loadClipsRequestId && boardId === currentBoardId) {
+      renderClipLoadError(error.message);
     }
+    throw error;
+  } finally {
+    if (requestId === loadClipsRequestId) {
+      clipsLoadingMore = false;
+      container.setAttribute('aria-busy', 'false');
+      renderPagination();
+    }
+  }
+}
+
+function renderClipLoadError(message) {
+  const container = $('#clips');
+  container.setAttribute('aria-busy', 'false');
+  $('#result-count').textContent = '';
+  const item = document.createElement('li');
+  item.className = 'empty-state error-state';
+  const text = document.createElement('p');
+  text.textContent = message || t('syncError');
+  const retry = document.createElement('button');
+  retry.type = 'button';
+  retry.className = 'btn btn-secondary';
+  retry.textContent = t('retry');
+  retry.addEventListener('click', () => {
+    loadClips(currentBoardId, { append: false }).catch(error => showToast(error.message));
+  });
+  item.append(text, retry);
+  container.replaceChildren(item);
+  nextClipsCursor = null;
+  renderPagination();
+}
+
+function renderSyncError(message) {
+  const container = $('#clips');
+  container.setAttribute('aria-busy', 'false');
+  if (initialClipsLoaded) return;
+  const item = document.createElement('li');
+  item.className = 'empty-state error-state';
+  const text = document.createElement('p');
+  text.textContent = message || t('syncError');
+  const retry = document.createElement('button');
+  retry.type = 'button';
+  retry.className = 'btn btn-secondary';
+  retry.textContent = t('retry');
+  retry.addEventListener('click', syncFromServer);
+  item.append(text, retry);
+  container.replaceChildren(item);
+}
+
+async function syncFromServer() {
+  if (syncPromise) {
+    syncQueued = true;
+    return syncPromise;
+  }
+
+  setApiState('loading');
+  syncPromise = (async () => {
+    do {
+      syncQueued = false;
+      if (await loadBoards()) await loadClips();
+      lastSyncAt = Date.now();
+    } while (syncQueued);
+    setApiState('online');
+  })()
+    .catch((error) => {
+      console.warn('Sync failed:', error);
+      setApiState('error', error.message || t('syncError'));
+      renderSyncError(error.message);
+    })
+    .finally(() => {
+      syncPromise = null;
+    });
+
+  return syncPromise;
+}
+
+function syncAfterResume() {
+  if (Date.now() - lastSyncAt < 1000) return;
+  syncFromServer();
+}
+
+function addClipToCurrentQuery(clip) {
+  if (!clipMatchesActiveQuery(clip) || clips.some(item => item.id === clip.id)) return false;
+  clips.push(clip);
+  clips.sort(compareClipOrder);
+  totalClips++;
+  clipStateVersion++;
+  renderClips();
+  return true;
+}
+
+function scheduleClipsReconcile(delay = 120, focusAfter = null) {
+  clearTimeout(wsReconcileTimer);
+  if (focusAfter) wsReconcileFocus = focusAfter;
+  wsReconcileTimer = setTimeout(() => {
+    const restoreFocus = wsReconcileFocus;
+    wsReconcileFocus = null;
+    if (!navigator.onLine) {
+      restoreFocus?.();
+      return;
+    }
+    loadClips(currentBoardId, { append: false })
+      .catch(error => {
+        console.warn('Clip reconciliation failed:', error);
+      })
+      .finally(() => restoreFocus?.());
+  }, delay);
+}
+
+async function sendClip(boardId, type, content, originalName) {
+  try {
+    const body = { type, content };
+    if (originalName) body.originalName = originalName;
+    const clip = await api('POST', '/boards/' + encodeURIComponent(boardId) + '/clips', body);
+    if (boardId === currentBoardId) addClipToCurrentQuery(clip);
+    return clip;
+  } catch (e) {
+    showToast(t('sendError', { message: e.message }));
     throw e;
   }
 }
 
-async function sendClip(type, content, originalName) {
-  const ghostId = 'ghost-' + Date.now() + Math.random().toString(36).substr(2, 5);
-  if (type !== 'text') {
-    showGhost(ghostId, originalName || (type === 'image' ? t.image : t.file));
-  }
-  try {
-    const body = { type, content };
-    if (originalName) body.originalName = originalName;
-    const clip = await api('POST', '/boards/' + currentBoardId + '/clips', body);
-    removeGhost(ghostId);
-    if (!clips.find(c => c.id === clip.id)) {
-      clips.unshift(clip);
-      insertClipAnimated(clip);
-    }
-  } catch (e) {
-    removeGhost(ghostId);
-    showToast(t.sendError + e.message);
-  }
-}
-
-function showGhost(ghostId, label) {
-  const container = $('#uploading');
+function createUploadElement(task) {
   const el = document.createElement('div');
   el.className = 'clip clip-uploading';
-  el.id = ghostId;
+  el.dataset.uploadId = task.id;
   const header = document.createElement('div');
   header.className = 'clip-header';
   const name = document.createElement('span');
-  name.textContent = label;
-  const spinner = document.createElement('span');
-  spinner.className = 'spinner';
+  name.textContent = task.originalName || (task.type === 'image' ? t('image') : t('file'));
   header.appendChild(name);
-  header.appendChild(spinner);
+  if (task.status === 'uploading') {
+    const spinner = document.createElement('span');
+    spinner.className = 'spinner';
+    spinner.setAttribute('aria-hidden', 'true');
+    header.appendChild(spinner);
+  }
   el.appendChild(header);
   const body = document.createElement('div');
   body.className = 'clip-content uploading-label';
-  body.textContent = t.uploading;
+  body.textContent = task.status === 'error'
+    ? `${t('uploadFailed')}: ${task.error || ''}`
+    : `${t('uploading')} ${task.progress}%`;
   el.appendChild(body);
-  container.appendChild(el);
+  const progress = document.createElement('div');
+  progress.className = 'upload-progress';
+  progress.setAttribute('role', 'progressbar');
+  progress.setAttribute('aria-valuemin', '0');
+  progress.setAttribute('aria-valuemax', '100');
+  progress.setAttribute('aria-valuenow', String(task.progress));
+  progress.setAttribute('aria-label', name.textContent);
+  const bar = document.createElement('div');
+  bar.className = 'upload-progress-bar';
+  bar.style.width = task.progress + '%';
+  progress.appendChild(bar);
+  el.appendChild(progress);
+  const actions = document.createElement('div');
+  actions.className = 'clip-actions';
+  if (task.status === 'error') {
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.textContent = t('retry');
+    retry.addEventListener('click', () => startUpload(task));
+    actions.appendChild(retry);
+  }
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.textContent = t('cancel');
+  cancel.addEventListener('click', () => {
+    task.request?.abort();
+    uploadTasks.delete(task.id);
+    renderUploads();
+  });
+  actions.appendChild(cancel);
+  el.appendChild(actions);
+  return el;
 }
 
-function removeGhost(ghostId) {
-  const el = document.getElementById(ghostId);
-  if (el) el.remove();
+function renderUploads() {
+  const container = $('#uploading');
+  if (!container) return;
+  container.innerHTML = '';
+  for (const task of uploadTasks.values()) {
+    if (task.boardId === currentBoardId) container.appendChild(createUploadElement(task));
+  }
+}
+
+async function startUpload(task) {
+  task.status = 'uploading';
+  task.error = '';
+  task.progress = 0;
+  renderUploads();
+  const request = uploadRequest(task, (progress) => {
+    task.progress = Math.max(0, Math.min(100, Math.round(progress * 100)));
+    if (task.boardId === currentBoardId) renderUploads();
+  });
+  task.request = request;
+  try {
+    const clip = await request.promise;
+    if (!uploadTasks.has(task.id)) return;
+    uploadTasks.delete(task.id);
+    if (task.boardId === currentBoardId) addClipToCurrentQuery(clip);
+    renderUploads();
+  } catch (error) {
+    if (!uploadTasks.has(task.id) || error.aborted) return;
+    task.status = 'error';
+    task.error = error.message;
+    renderUploads();
+    showToast(t('sendError', { message: error.message }));
+  } finally {
+    task.request = null;
+  }
+}
+
+function uploadBlob(blob, type, originalName, boardId = currentBoardId) {
+  if (!blob || !boardId) return;
+  if (!navigator.onLine) {
+    showToast(t('offline'));
+    return;
+  }
+  const task = {
+    id: 'upload-' + Date.now() + Math.random().toString(36).slice(2, 7),
+    boardId,
+    blob,
+    type,
+    originalName: originalName || (type === 'image' ? t('pastedImage') : t('file')),
+    progress: 0,
+    status: 'uploading',
+    error: '',
+    request: null,
+  };
+  uploadTasks.set(task.id, task);
+  startUpload(task);
 }
 
 function animateClipOut(el, callback) {
@@ -352,11 +1218,16 @@ function animateClipOut(el, callback) {
   el.addEventListener('animationend', callback, { once: true });
 }
 
-async function deleteClip(clipId) {
+async function deleteClip(boardId, clipId) {
   try {
-    await api('DELETE', '/boards/' + currentBoardId + '/clips/' + clipId);
+    await api('DELETE', '/boards/' + encodeURIComponent(boardId) + '/clips/' + encodeURIComponent(clipId));
+    if (boardId !== currentBoardId) return;
     const el = document.querySelector(`.clip[data-id="${clipId}"]`);
+    const wasLoaded = clips.some(clip => clip.id === clipId);
     clips = clips.filter(c => c.id !== clipId);
+    selectedClipIds.delete(clipId);
+    if (wasLoaded) totalClips = Math.max(0, totalClips - 1);
+    clipStateVersion++;
     if (el) {
       animateClipOut(el, () => {
         renderedClipIds.delete(clipId);
@@ -367,7 +1238,36 @@ async function deleteClip(clipId) {
       renderClips();
     }
   } catch (e) {
-    showToast(t.deleteError);
+    showToast(t('deleteError'));
+  }
+}
+
+async function updateClipMetadata(boardId, clipId, body, button) {
+  if (button) button.disabled = true;
+  try {
+    const updated = await api(
+      'PUT',
+      '/boards/' + encodeURIComponent(boardId) + '/clips/' + encodeURIComponent(clipId),
+      body,
+    );
+    if (boardId === currentBoardId) {
+      const index = clips.findIndex(clip => clip.id === clipId);
+      if (index !== -1) clips[index] = updated;
+      clips.sort(compareClipOrder);
+      clipStateVersion++;
+      renderClips();
+      if (body.pinned !== undefined) {
+        const restoreFocus = () => clipActionElement(boardId, clipId, 'pin')?.focus();
+        restoreFocus();
+        scheduleClipsReconcile(120, restoreFocus);
+      }
+    }
+    return updated;
+  } catch (error) {
+    showToast(error.message || t('editError'));
+    throw error;
+  } finally {
+    if (button?.isConnected) button.disabled = false;
   }
 }
 
@@ -375,7 +1275,12 @@ async function createBoard(name, expiresIn, password) {
   const body = { name };
   if (expiresIn) body.expiresIn = Number(expiresIn);
   if (password) body.password = password;
-  await api('POST', '/boards', body);
+  const board = await api('POST', '/boards', body);
+  const index = boards.findIndex(item => item.id === board.id);
+  if (index === -1) boards.push(board);
+  else boards[index] = { ...boards[index], ...board };
+  renderTabs();
+  return board;
 }
 
 function animateTabOut(boardId, callback) {
@@ -383,11 +1288,20 @@ function animateTabOut(boardId, callback) {
 }
 
 async function deleteBoard(boardId) {
-  if (!confirm(t.confirmDelete)) return;
-  await api('DELETE', '/boards/' + boardId);
+  if (!confirm(t('confirmDelete'))) return false;
+  await api('DELETE', '/boards/' + encodeURIComponent(boardId));
+  boards = boards.filter(board => board.id !== boardId);
+  delete unreadCounts[boardId];
+  if (currentBoardId === boardId) {
+    const fallback = boards.find(board => board.id === 'default') || boards[0];
+    if (fallback) selectBoard(fallback.id, { clearHash: false });
+  }
+  renderTabs();
+  return true;
 }
 
 async function reorderBoard(draggedId, targetId) {
+  if (currentUser?.role !== 'admin') return;
   const fromIdx = boards.findIndex(b => b.id === draggedId);
   const toIdx = boards.findIndex(b => b.id === targetId);
   if (fromIdx === -1 || toIdx === -1) return;
@@ -403,98 +1317,116 @@ async function reorderBoard(draggedId, targetId) {
 
 // --- Link preview ---
 
-async function fetchLinkPreview(url) {
+function fetchLinkPreview(url) {
   if (linkPreviewCache.has(url)) return linkPreviewCache.get(url);
-  try {
-    const res = await fetch('/api/link-preview?url=' + encodeURIComponent(url), { credentials: 'include' });
-    if (!res.ok) return null;
+  const promise = (async () => {
+    const res = await fetch('/api/link-preview?url=' + encodeURIComponent(url));
+    if (!res.ok) throw new Error(t('previewFailed'));
     const data = await res.json();
-    if (!data.title && !data.description) return null;
-    linkPreviewCache.set(url, data);
+    if (!data.title && !data.description) throw new Error(t('previewFailed'));
     return data;
+  })();
+  linkPreviewCache.set(url, promise);
+  promise.catch(() => {
+    if (linkPreviewCache.get(url) === promise) linkPreviewCache.delete(url);
+  });
+  return promise;
+}
+
+function isPreviewablePageUrl(url) {
+  try {
+    const pathname = new URL(url).pathname;
+    return !/\.(?:7z|aac|avi|bin|bz2|csv|dmg|docx?|exe|flac|gif|gz|ico|jpe?g|json|m4a|mov|mp3|mp4|ogg|pdf|png|rar|sh|svg|tar|tgz|txt|wav|webm|webp|xlsx?|xml|zip)$/i.test(pathname);
   } catch {
-    return null;
+    return false;
   }
 }
 
 function renderLinkPreviews(content, text) {
-  const urls = (text.match(/https?:\/\/[^\s]+/g) || []).slice(0, 3);
+  const urls = [...new Set(highlight.findHttpUrls(text).map(match => match.url))]
+    .filter(isPreviewablePageUrl)
+    .slice(0, 3);
   urls.forEach(url => {
-    fetchLinkPreview(url).then(preview => {
-      if (!preview || !preview.title) return;
-      if (content.querySelector(`.link-preview[href="${CSS.escape(url)}"]`)) return;
-      const card = document.createElement('a');
-      card.className = 'link-preview';
-      card.href = url;
-      card.target = '_blank';
-      card.rel = 'noopener';
-      if (preview.image) {
-        const img = document.createElement('img');
-        img.src = preview.image;
-        img.onerror = () => img.remove();
-        card.appendChild(img);
-      }
-      const info = document.createElement('div');
-      info.className = 'link-preview-info';
-      const title = document.createElement('div');
-      title.className = 'link-preview-title';
-      title.textContent = preview.title;
-      info.appendChild(title);
-      if (preview.description) {
-        const desc = document.createElement('div');
-        desc.className = 'link-preview-desc';
-        desc.textContent = preview.description;
-        info.appendChild(desc);
-      }
+    const control = document.createElement('div');
+    control.className = 'link-preview-request';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'preview-control';
+    button.textContent = t('previewLoad');
+    button.title = t('previewPrivacy');
+    let domainName = '';
+    try {
+      domainName = new URL(url).hostname;
+    } catch {
+      // The preview control remains useful without a hostname in its label.
+    }
+    if (domainName) button.setAttribute('aria-label', `${t('previewLoad')}: ${domainName}. ${t('previewPrivacy')}`);
+    control.appendChild(button);
+    content.appendChild(control);
+
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      button.textContent = t('loading');
       try {
-        const domain = document.createElement('div');
-        domain.className = 'link-preview-domain';
-        domain.textContent = new URL(url).hostname;
-        info.appendChild(domain);
-      } catch {}
-      card.appendChild(info);
-      content.appendChild(card);
+        const preview = await fetchLinkPreview(url);
+        if (!control.isConnected) return;
+        const card = document.createElement('a');
+        card.className = 'link-preview';
+        card.href = url;
+        card.target = '_blank';
+        card.rel = 'noopener noreferrer';
+        const info = document.createElement('div');
+        info.className = 'link-preview-info';
+        const title = document.createElement('div');
+        title.className = 'link-preview-title';
+        title.textContent = preview.title;
+        info.appendChild(title);
+        if (preview.description) {
+          const desc = document.createElement('div');
+          desc.className = 'link-preview-desc';
+          desc.textContent = preview.description;
+          info.appendChild(desc);
+        }
+        try {
+          const domain = document.createElement('div');
+          domain.className = 'link-preview-domain';
+          domain.textContent = new URL(url).hostname;
+          info.appendChild(domain);
+        } catch {
+          // Omit the optional domain line if the URL cannot be parsed.
+        }
+        card.appendChild(info);
+        control.replaceWith(card);
+      } catch (error) {
+        button.disabled = false;
+        button.textContent = t('retry');
+        showToast(error.message || t('previewFailed'));
+      }
     });
   });
 }
 
 // --- WebSocket ---
 
-let wsReconnectDelay = 1000;
-const WS_MAX_RECONNECT_DELAY = 30000;
-
 function connectWS() {
-  if (ws) {
-    ws.close();
-    ws = null;
-  }
+  if (ws && (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN)) return;
+  clearTimeout(wsReconnectTimer);
+  setWsState('connecting');
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  ws = new WebSocket(proto + '//' + location.host);
+  ws = new WebSocket(proto + '//' + location.host + '/ws');
 
   ws.onopen = () => {
-    wsReconnectDelay = 1000;
-    $('#status').className = 'status online';
-    $('#status').title = t.connected;
+    setWsState('online');
+    if (wsOpenedOnce || !lastSyncAt) syncFromServer();
+    wsOpenedOnce = true;
   };
 
   ws.onmessage = (e) => {
-    const msg = JSON.parse(e.data);
+    let msg;
+    try { msg = JSON.parse(e.data); } catch { return; }
     switch (msg.type) {
-      case 'auth-required':
-        logout();
-        break;
-      case 'db-reset':
-        boards = [];
-        clips = [];
-        renderedClipIds.clear();
-        renderedBoardIds.clear();
-        loadBoards().then(() => loadClips());
-        break;
-      case 'clip-added':
-        if (msg.boardId === currentBoardId && !clips.find(c => c.id === msg.clip.id)) {
-          clips.unshift(msg.clip);
-          insertClipAnimated(msg.clip);
-        }
+      case 'clip-added': {
+        if (msg.boardId === currentBoardId) addClipToCurrentQuery(msg.clip);
         if (msg.boardId !== currentBoardId) {
           unreadCounts[msg.boardId] = (unreadCounts[msg.boardId] || 0) + 1;
           renderTabs();
@@ -503,58 +1435,77 @@ function connectWS() {
           hiddenClipCount++;
         }
         updateTitle();
-        if (document.hidden && Notification.permission === 'granted') {
+        const announcedBoard = boards.find(board => board.id === msg.boardId);
+        const announcedBoardName = announcedBoard
+          ? (announcedBoard.id === 'default' ? t('defaultBoard') : announcedBoard.name)
+          : '';
+        announce(t('newClipAnnounce', { boardName: announcedBoardName }));
+        if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
           const board = boards.find(b => b.id === msg.boardId);
-          const boardName = board ? (board.id === 'default' ? t.defaultBoard : board.name) : '';
-          const body = t.notificationNewClip.replace('%s', boardName);
-          const n = new Notification('MyClipboard', { body, tag: 'myclipboard-' + msg.boardId });
+          const boardName = board ? (board.id === 'default' ? t('defaultBoard') : board.name) : '';
+          const body = t('notificationNewClip', { boardName });
+          const n = new Notification('MyClipboard', { body, tag: 'wklejka-' + msg.boardId });
           n.onclick = () => {
             window.focus();
-            if (currentBoardId !== msg.boardId) {
-              currentBoardId = msg.boardId;
-              unreadCounts[msg.boardId] = 0;
-              updateTitle();
-              renderTabs();
-              loadClips();
-            }
+            selectBoard(msg.boardId);
             n.close();
           };
         }
         break;
+      }
       case 'clip-deleted':
         if (msg.boardId === currentBoardId) {
-          const clipEl = document.querySelector(`.clip[data-id="${msg.clipId}"]`);
+          const wasLoaded = clips.some(clip => clip.id === msg.clipId);
           clips = clips.filter(c => c.id !== msg.clipId);
-          if (clipEl) {
-            animateClipOut(clipEl, () => {
-              renderedClipIds.delete(msg.clipId);
-              renderClips();
-            });
-          } else {
-            renderedClipIds.delete(msg.clipId);
-            renderClips();
+          selectedClipIds.delete(msg.clipId);
+          if (wasLoaded) totalClips = Math.max(0, totalClips - 1);
+          clipStateVersion++;
+          renderedClipIds.delete(msg.clipId);
+          renderClips();
+          if (!wasLoaded) scheduleClipsReconcile();
+        }
+        break;
+      case 'clip-updated':
+        if (msg.boardId === currentBoardId) {
+          const idx = clips.findIndex(c => c.id === msg.clip.id);
+          if (idx !== -1) {
+            clips[idx] = msg.clip;
           }
+          clipStateVersion++;
+          clips.sort(compareClipOrder);
+          renderClips();
+          scheduleClipsReconcile();
         }
         break;
       case 'board-added':
         if (!boards.find(b => b.id === msg.board.id)) {
-          boards.push(msg.board);
+          boards.push(mergeBoardFromEvent(null, msg.board));
           renderTabs();
         }
         break;
       case 'board-updated': {
         const idx = boards.findIndex(b => b.id === msg.board.id);
-        if (idx !== -1) boards[idx] = msg.board;
+        const merged = mergeBoardFromEvent(
+          idx !== -1 ? boards[idx] : null,
+          msg.board,
+          { unlocksRevoked: Boolean(msg.unlocksRevoked) },
+        );
+        if (idx !== -1) boards[idx] = merged;
+        else boards.push(merged);
         renderTabs();
-        if (msg.board.id === currentBoardId) renderClips();
+        if (msg.unlocksRevoked) {
+          revokeRoomAccess(msg.board.id);
+        } else if (msg.board.id === currentBoardId) {
+          renderBoardSummary();
+          renderClips();
+        }
         break;
       }
       case 'board-deleted':
         animateTabOut(msg.boardId, () => {
           boards = boards.filter(b => b.id !== msg.boardId);
           if (currentBoardId === msg.boardId) {
-            currentBoardId = 'default';
-            loadClips();
+            selectBoard('default', { clearHash: false });
           }
           renderTabs();
         });
@@ -567,12 +1518,8 @@ function connectWS() {
   };
 
   ws.onclose = () => {
-    $('#status').className = 'status offline';
-    $('#status').title = t.reconnecting;
-    setTimeout(() => {
-      wsReconnectDelay = Math.min(wsReconnectDelay * 1.5, WS_MAX_RECONNECT_DELAY);
-      connectWS();
-    }, wsReconnectDelay);
+    setWsState('offline');
+    if (navigator.onLine) wsReconnectTimer = setTimeout(connectWS, 2000);
   };
 
   ws.onerror = () => ws.close();
@@ -585,44 +1532,33 @@ function renderTabs() {
   nav.innerHTML = '';
 
   boards.forEach(board => {
+    const item = document.createElement('div');
+    item.className = 'tab-item';
+    item.setAttribute('role', 'presentation');
     const btn = document.createElement('button');
     btn.className = 'tab' + (board.id === currentBoardId ? ' active' : '');
     btn.dataset.boardId = board.id;
-    btn.draggable = true;
+    btn.draggable = currentUser?.role === 'admin';
+    btn.type = 'button';
+    btn.id = `board-tab-${board.id}`;
+    btn.setAttribute('role', 'tab');
+    btn.setAttribute('aria-selected', String(board.id === currentBoardId));
+    btn.setAttribute('aria-controls', 'board-panel');
+    btn.tabIndex = board.id === currentBoardId ? 0 : -1;
+    if (board.id === currentBoardId) $('#board-panel').setAttribute('aria-labelledby', btn.id);
 
     const label = document.createElement('span');
     label.className = 'tab-label';
-    label.textContent = board.id === 'default' ? t.defaultBoard : board.name;
+    label.textContent = board.id === 'default' ? t('defaultBoard') : board.name;
     btn.appendChild(label);
-
-    if (board.id !== 'default') {
-      label.addEventListener('dblclick', (e) => {
-        e.stopPropagation();
-        if (board.locked) return;
-        const input = document.createElement('input');
-        input.className = 'tab-rename-input';
-        input.value = board.name;
-        input.size = Math.max(board.name.length, 5);
-        btn.replaceChild(input, label);
-        input.focus();
-        input.select();
-        const commit = () => {
-          const newName = input.value.trim();
-          if (newName && newName !== board.name) {
-            api('PUT', '/boards/' + board.id, { name: newName });
-          }
-          label.textContent = newName || board.name;
-          if (input.parentNode === btn) btn.replaceChild(label, input);
-        };
-        input.addEventListener('keydown', (ev) => {
-          if (ev.key === 'Enter') { ev.preventDefault(); commit(); }
-          if (ev.key === 'Escape') { if (input.parentNode === btn) btn.replaceChild(label, input); }
-          ev.stopPropagation();
-        });
-        input.addEventListener('blur', commit);
-        input.addEventListener('click', (ev) => ev.stopPropagation());
-      });
+    if (board.locked || (board.hasPassword && !board.unlocked)) {
+      const state = document.createElement('span');
+      state.className = 'tab-state';
+      state.textContent = '🔒';
+      state.setAttribute('aria-label', board.hasPassword && !board.unlocked ? t('boardPassword') : t('lockedBadge'));
+      btn.appendChild(state);
     }
+    if (board.hasPassword) btn.classList.add('has-password');
 
     if (unreadCounts[board.id] > 0) {
       const badge = document.createElement('span');
@@ -631,48 +1567,14 @@ function renderTabs() {
       btn.appendChild(badge);
     }
 
-    if (board.passwordHash && !board.unlocked) {
-      const lock = document.createElement('span');
-      lock.className = 'lock-board';
-      lock.textContent = '\uD83D\uDD12';
-      lock.title = t.tabPasswordSet;
-      btn.appendChild(lock);
-    }
-
     if (board.expiresAt) {
       const tip = boardTooltip(board);
       if (tip) btn.title = tip;
     }
 
-    if (board.id !== 'default') {
-      const lock = document.createElement('span');
-      lock.className = 'lock-board' + (board.locked ? ' locked' : '');
-      lock.textContent = board.locked ? '\uD83D\uDD12' : '\uD83D\uDD13';
-      lock.title = board.locked ? t.unlock : t.lock;
-      lock.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (board.locked) {
-          openUnlockModal(board);
-        } else {
-          api('PUT', '/boards/' + board.id, { locked: true });
-        }
-      });
-      btn.appendChild(lock);
-    }
-
-    if (board.id !== 'default' && !board.locked) {
-      const del = document.createElement('span');
-      del.className = 'delete-board';
-      del.textContent = '\u00d7';
-      del.title = t.deleteTab;
-      del.addEventListener('click', (e) => {
-        e.stopPropagation();
-        deleteBoard(board.id);
-      });
-      btn.appendChild(del);
-    }
-
+    // Tab drag & drop for reordering
     btn.addEventListener('dragstart', (e) => {
+      if (!btn.draggable) return;
       isDraggingTab = true;
       e.dataTransfer.effectAllowed = 'move';
       e.dataTransfer.setData('text/plain', board.id);
@@ -706,23 +1608,41 @@ function renderTabs() {
     });
 
     btn.addEventListener('click', () => {
-      if (currentBoardId === board.id) return;
-      currentBoardId = board.id;
-      unreadCounts[board.id] = 0;
-      updateTitle();
-      renderTabs();
-      loadClips();
+      selectBoard(board.id);
     });
 
-    nav.appendChild(btn);
+    btn.addEventListener('keydown', (event) => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+      event.preventDefault();
+      const tabs = Array.from(nav.querySelectorAll('[role="tab"]'));
+      const index = tabs.indexOf(btn);
+      let nextIndex = index;
+      if (event.key === 'Home') nextIndex = 0;
+      if (event.key === 'End') nextIndex = tabs.length - 1;
+      if (event.key === 'ArrowLeft') nextIndex = (index - 1 + tabs.length) % tabs.length;
+      if (event.key === 'ArrowRight') nextIndex = (index + 1) % tabs.length;
+      tabs[nextIndex]?.focus();
+    });
+
+    item.appendChild(btn);
+    nav.appendChild(item);
   });
 
-  const addBtn = document.createElement('button');
-  addBtn.className = 'tab add-tab';
-  addBtn.textContent = t.newTab;
-  addBtn.addEventListener('click', openNewBoardModal);
-  nav.appendChild(addBtn);
+  const activeBoard = boards.find(board => board.id === currentBoardId);
+  const manageButton = $('#manage-board-btn');
+  manageButton.hidden = !activeBoard
+    || activeBoard.id === 'default'
+    || (Boolean(currentUser) && currentUser.role !== 'admin');
+  if (!manageButton.hidden) {
+    const label = t('boardMenu', { name: activeBoard.name });
+    manageButton.setAttribute('aria-label', label);
+    manageButton.title = label;
+  } else {
+    manageButton.removeAttribute('aria-label');
+    manageButton.removeAttribute('title');
+  }
 
+  // Animate newly added tabs
   const newBoardIds = new Set(boards.map(b => b.id));
   boards.forEach(board => {
     if (!renderedBoardIds.has(board.id)) {
@@ -731,49 +1651,269 @@ function renderTabs() {
     }
   });
   renderedBoardIds = newBoardIds;
+  renderBoardSummary();
 }
 
 function expiryLabel(ms) {
-  if (ms < 3600000) return Math.round(ms / 60000) + ' min';
-  if (ms < 86400000) return Math.round(ms / 3600000) + 'h';
-  return Math.round(ms / 86400000) + 'd';
+  if (ms < 3600000) return t('expiryMinutes', { count: Math.round(ms / 60000) });
+  if (ms < 86400000) return t('expiryHours', { count: Math.round(ms / 3600000) });
+  return t('expiryDays', { count: Math.round(ms / 86400000) });
 }
 
 function boardTooltip(board) {
   if (!board.expiresAt) return '';
   const remaining = board.expiresAt - Date.now();
-  if (remaining <= 0) return t.expiresIn + t.justNow;
-  return t.expiresIn + expiryLabel(remaining);
+  if (remaining <= 0) return t('expiresIn', { time: t('justNow') });
+  return t('expiresIn', { time: expiryLabel(remaining) });
 }
 
-function createClipElement(clip) {
-  const el = document.createElement('div');
-  el.className = 'clip';
-  el.dataset.id = clip.id;
+function clipMatchesSearch(clip, query) {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized) return true;
+  return [clip.content, clip.originalName, clip.mimeType, clip.filename]
+    .some(value => typeof value === 'string' && value.toLowerCase().includes(normalized));
+}
 
+function clipMatchesActiveQuery(clip) {
+  return (clipTypeFilter === 'all' || clip.type === clipTypeFilter)
+    && clipMatchesSearch(clip, searchQuery);
+}
+
+function compareClipOrder(left, right) {
+  const pinnedDifference = Number(Boolean(right.pinned)) - Number(Boolean(left.pinned));
+  if (pinnedDifference) return pinnedDifference;
+  const timeDifference = Number(right.createdAt || 0) - Number(left.createdAt || 0);
+  if (timeDifference) return timeDifference;
+  return String(right.id).localeCompare(String(left.id));
+}
+
+function visibleClips() {
+  return clips;
+}
+
+function clipLink(boardId, clipId) {
+  const params = new URLSearchParams(location.search);
+  const langParam = params.get('lang');
+  const query = langParam ? `?lang=${encodeURIComponent(langParam)}` : '';
+  return `${location.origin}${location.pathname}${query}#clip=${encodeURIComponent(boardId)}:${encodeURIComponent(clipId)}`;
+}
+
+function clipTargetFromHash() {
+  const match = location.hash.match(/^#clip=([^:]+):(.+)$/);
+  if (!match) return null;
+  try {
+    return {
+      boardId: decodeURIComponent(match[1]),
+      clipId: decodeURIComponent(match[2]),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function focusClipElement(clipId) {
+  const el = document.querySelector(`.clip[data-id="${CSS.escape(clipId)}"]`);
+  if (!el) return false;
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  el.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'center' });
+  el.tabIndex = -1;
+  el.focus({ preventScroll: true });
+  el.classList.add('clip-focused');
+  setTimeout(() => el.classList.remove('clip-focused'), 1600);
+  return true;
+}
+
+function focusClipFromHash() {
+  const target = clipTargetFromHash();
+  if (!target) return;
+  if (location.hash === focusedClipHash) return;
+  if (target.boardId !== currentBoardId) {
+    if (boards.some(board => board.id === target.boardId)) {
+      selectBoard(target.boardId, { clearHash: false, scrollToTop: false });
+    } else if (initialBoardsLoaded) {
+      clearUnavailableClipTarget();
+    }
+    return;
+  }
+  if (searchQuery || clipTypeFilter !== 'all') {
+    searchQuery = '';
+    clipTypeFilter = 'all';
+    $('#search-input').value = '';
+    $('#type-filter').value = 'all';
+    loadClips(currentBoardId, { append: false }).catch(error => showToast(error.message));
+    return;
+  }
+  if ($('#clips').getAttribute('aria-busy') === 'true') return;
+  requestAnimationFrame(() => {
+    if (focusClipElement(target.clipId)) {
+      focusedClipHash = location.hash;
+    } else if (nextClipsCursor && !clipsLoadingMore) {
+      loadClips(currentBoardId, { append: true })
+        .then(() => focusClipFromHash())
+        .catch(error => showToast(error.message));
+    } else if (!clipsLoadingMore) {
+      clearUnavailableClipTarget();
+    }
+  });
+}
+
+function clearUnavailableClipTarget() {
+  if (!clipTargetFromHash()) return;
+  focusedClipHash = '';
+  history.replaceState(null, '', location.pathname + location.search);
+  showToast(t('clipUnavailable'));
+}
+
+function appendLazyFilePreview(content, summary, clip, extension, previewUrl) {
+  const isPdf = extension === 'pdf';
+  const isVideo = ['mp4', 'webm', 'mov', 'ogg'].includes(extension);
+  const isAudio = ['mp3', 'wav', 'ogg', 'aac', 'm4a', 'flac'].includes(extension);
+  if (!isPdf && !isVideo && !isAudio) return;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'media-load-button';
+  button.textContent = t('loadPreview');
+  button.addEventListener('click', () => {
+    let media;
+    if (isPdf) {
+      media = document.createElement('iframe');
+      media.className = 'pdf-preview';
+      media.title = clip.originalName || t('file');
+    } else if (isVideo) {
+      media = document.createElement('video');
+      media.controls = true;
+      media.preload = 'metadata';
+      media.className = 'media-preview';
+    } else {
+      media = document.createElement('audio');
+      media.controls = true;
+      media.preload = 'metadata';
+      media.className = 'audio-preview';
+    }
+    media.src = previewUrl;
+    button.remove();
+    content.appendChild(media);
+  }, { once: true });
+  summary.appendChild(button);
+}
+
+function clipExpiryText(clip) {
+  if (!clip.expiresAt) return '';
+  const remaining = clip.expiresAt - Date.now();
+  return t('expiresIn', { time: remaining <= 0 ? t('justNow') : expiryLabel(remaining) });
+}
+
+function setSelectionMode(enabled) {
+  const locked = !!boards.find(board => board.id === currentBoardId)?.locked;
+  selectionMode = Boolean(enabled && !locked);
+  if (!selectionMode) selectedClipIds.clear();
+  renderClips();
+}
+
+function toggleClipSelection(clipId, selected) {
+  if (selected) selectedClipIds.add(clipId);
+  else selectedClipIds.delete(clipId);
+  const element = document.querySelector(`.clip[data-id="${CSS.escape(clipId)}"]`);
+  element?.classList.toggle('is-selected', selected);
+  renderSelectionControls();
+}
+
+function renderSelectionControls() {
+  const toolbar = $('#selection-toolbar');
+  const toggle = $('#selection-toggle');
+  const locked = !!boards.find(board => board.id === currentBoardId)?.locked;
+  const loadedIds = new Set(clips.map(clip => clip.id));
+  for (const id of selectedClipIds) {
+    if (!loadedIds.has(id)) selectedClipIds.delete(id);
+  }
+  toolbar.hidden = !selectionMode;
+  toggle.textContent = selectionMode ? t('finishSelection') : t('select');
+  toggle.disabled = locked || totalClips === 0;
+  $('#selected-count').textContent = t('selectedCount', { count: selectedClipIds.size });
+  $('#bulk-delete').disabled = !selectedClipIds.size;
+  const selectAll = $('#select-all-visible');
+  const allSelected = clips.length > 0 && clips.every(clip => selectedClipIds.has(clip.id));
+  const anySelected = clips.some(clip => selectedClipIds.has(clip.id));
+  selectAll.checked = allSelected;
+  selectAll.indeterminate = anySelected && !allSelected;
+  selectAll.disabled = !clips.length;
+}
+
+function createClipElement(clip, boardId = currentBoardId) {
+  const el = document.createElement('li');
+  el.className = 'clip' + (selectedClipIds.has(clip.id) ? ' is-selected' : '');
+  el.dataset.id = clip.id;
+  const article = document.createElement('article');
+  const board = boards.find(item => item.id === boardId);
+  const isLocked = !!board?.locked;
+
+  // Header
   const header = document.createElement('div');
   header.className = 'clip-header';
+  const meta = document.createElement('div');
+  meta.className = 'clip-meta';
+  if (selectionMode) {
+    const selectLabel = document.createElement('label');
+    selectLabel.className = 'clip-select-label';
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.className = 'clip-select';
+    checkbox.checked = selectedClipIds.has(clip.id);
+    checkbox.setAttribute('aria-label', `${t('select')}: ${clip.originalName || clip.type}`);
+    checkbox.addEventListener('change', () => toggleClipSelection(clip.id, checkbox.checked));
+    selectLabel.appendChild(checkbox);
+    meta.appendChild(selectLabel);
+  }
   const typeLabel = document.createElement('span');
-  const typeLabels = { image: t.image, file: t.file, text: t.text };
+  const typeLabels = { image: t('image'), file: t('file'), text: t('text') };
   typeLabel.textContent = typeLabels[clip.type] || clip.type;
-  const time = document.createElement('span');
+  meta.appendChild(typeLabel);
+  if (clip.pinned) {
+    const pinned = document.createElement('span');
+    pinned.className = 'clip-badge pinned';
+    pinned.textContent = `📌 ${t('pinned')}`;
+    meta.appendChild(pinned);
+  }
+  if (clip.expiresAt) {
+    const expiry = document.createElement('span');
+    expiry.className = 'clip-badge';
+    expiry.dataset.expiryTs = clip.expiresAt;
+    expiry.textContent = clipExpiryText(clip);
+    meta.appendChild(expiry);
+  }
+  const time = document.createElement('time');
+  const createdAt = new Date(clip.createdAt);
   time.textContent = timeAgo(clip.createdAt);
   time.dataset.ts = clip.createdAt;
-  header.appendChild(typeLabel);
-  header.appendChild(time);
-  el.appendChild(header);
+  time.dateTime = createdAt.toISOString();
+  time.title = clipDateFormatter.format(createdAt);
+  article.setAttribute('aria-label', `${typeLabel.textContent}, ${time.textContent}`);
 
+  header.appendChild(meta);
+  header.appendChild(time);
+  article.appendChild(header);
+
+  // Content
   const content = document.createElement('div');
   content.className = 'clip-content';
   if (clip.type === 'image') {
+    const link = document.createElement('a');
+    link.className = 'image-link';
+    link.href = clip.imageUrl;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.setAttribute('aria-label', t('openImage'));
     const img = document.createElement('img');
     img.src = clip.imageUrl;
-    img.alt = t.pastedImage;
+    img.alt = t('pastedImage');
     img.loading = 'lazy';
-    img.addEventListener('click', () => window.open(clip.imageUrl, '_blank'));
-    content.appendChild(img);
+    img.decoding = 'async';
+    link.appendChild(img);
+    content.appendChild(link);
   } else if (clip.type === 'file') {
     const previewUrl = clip.previewUrl || `${clip.fileUrl}/preview`;
+    const summary = document.createElement('div');
+    summary.className = 'file-summary';
     const fileInfo = document.createElement('div');
     fileInfo.className = 'file-info';
     const icon = document.createElement('span');
@@ -782,36 +1922,21 @@ function createClipElement(clip) {
     fileInfo.appendChild(icon);
     const nameSpan = document.createElement('span');
     nameSpan.className = 'file-name';
-    nameSpan.textContent = clip.originalName || 'file';
+    nameSpan.textContent = clip.originalName || t('file');
     const sizeSpan = document.createElement('span');
     sizeSpan.className = 'file-size';
     sizeSpan.textContent = formatSize(clip.size);
     fileInfo.appendChild(nameSpan);
     fileInfo.appendChild(sizeSpan);
-    content.appendChild(fileInfo);
+    summary.appendChild(fileInfo);
+    content.appendChild(summary);
     const ext = (clip.originalName || '').toLowerCase().split('.').pop();
-    if (ext === 'pdf') {
-      const embed = document.createElement('embed');
-      embed.src = previewUrl;
-      embed.type = 'application/pdf';
-      embed.className = 'pdf-preview';
-      content.appendChild(embed);
-    } else if (['mp4', 'webm', 'mov', 'ogg'].includes(ext)) {
-      const video = document.createElement('video');
-      video.src = previewUrl;
-      video.controls = true;
-      video.className = 'media-preview';
-      content.appendChild(video);
-    } else if (['mp3', 'wav', 'ogg', 'aac', 'm4a', 'flac'].includes(ext)) {
-      const audio = document.createElement('audio');
-      audio.src = previewUrl;
-      audio.controls = true;
-      audio.className = 'audio-preview';
-      content.appendChild(audio);
-    }
+    appendLazyFilePreview(content, summary, clip, ext, previewUrl);
   } else {
     const pre = document.createElement('pre');
-    pre.innerHTML = linkify(clip.content);
+    const highlighted = highlight.highlightedTextWithLinks(clip.content);
+    pre.innerHTML = highlighted.html;
+    if (highlighted.asCode) pre.classList.add('syntax-highlight');
     content.appendChild(pre);
     requestAnimationFrame(() => {
       if (pre.scrollHeight > 400) {
@@ -819,7 +1944,7 @@ function createClipElement(clip) {
         const fullHeight = pre.scrollHeight;
         const btn = document.createElement('button');
         btn.className = 'expand-btn';
-        btn.textContent = t.showMore;
+        btn.textContent = t('showMore');
         btn.addEventListener('click', () => {
           const isCollapsed = pre.classList.contains('collapsed');
           if (isCollapsed) {
@@ -831,97 +1956,232 @@ function createClipElement(clip) {
             pre.classList.add('collapsed');
             pre.classList.remove('expanded');
           }
-          btn.textContent = isCollapsed ? t.showLess : t.showMore;
+          btn.textContent = isCollapsed ? t('showLess') : t('showMore');
         });
         content.appendChild(btn);
       }
     });
+    // Link previews
     renderLinkPreviews(content, clip.content);
   }
-  el.appendChild(content);
+  article.appendChild(content);
 
+  // Actions
   const actions = document.createElement('div');
   actions.className = 'clip-actions';
 
   if (clip.type !== 'file') {
     const copyBtn = document.createElement('button');
-    copyBtn.textContent = t.copy;
+    copyBtn.type = 'button';
+    copyBtn.textContent = t('copy');
     copyBtn.addEventListener('click', () => copyClip(clip, copyBtn));
     actions.appendChild(copyBtn);
   }
 
-  if (clip.type === 'image' || clip.type === 'file') {
-    const dlBtn = document.createElement('button');
-    dlBtn.textContent = t.download;
-    dlBtn.addEventListener('click', () => downloadClip(clip));
-    actions.appendChild(dlBtn);
+  if (clip.type === 'text' && !isLocked) {
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.textContent = t('edit');
+    editBtn.addEventListener('click', () => startEditClip(boardId, clip, el));
+    actions.appendChild(editBtn);
   }
 
-  const currentBoard = boards.find(b => b.id === currentBoardId);
-  if (!currentBoard || !currentBoard.locked) {
+  if (clip.type === 'image' || clip.type === 'file') {
+    // Keep an in-flight download or prepared iOS retry alive across list rerenders.
+    actions.appendChild(activeDownloadButtons.get(clip.id) || createDownloadButton(clip));
+  }
+
+  const shareBtn = document.createElement('button');
+  shareBtn.type = 'button';
+  shareBtn.textContent = t('share');
+  shareBtn.dataset.action = 'share';
+  shareBtn.addEventListener('click', () => openShareModal(boardId, clip, shareBtn));
+  actions.appendChild(shareBtn);
+
+  if (!isLocked) {
+    const pinBtn = document.createElement('button');
+    pinBtn.type = 'button';
+    pinBtn.textContent = clip.pinned ? t('unpin') : t('pin');
+    pinBtn.dataset.action = 'pin';
+    pinBtn.addEventListener('click', async () => {
+      try {
+        await updateClipMetadata(boardId, clip.id, { pinned: !clip.pinned }, pinBtn);
+      } catch {
+        // updateClipMetadata already reports the error and leaves the action usable.
+      }
+    });
+    actions.appendChild(pinBtn);
+
+    const expiryBtn = document.createElement('button');
+    expiryBtn.type = 'button';
+    expiryBtn.textContent = t('expiryAction');
+    expiryBtn.dataset.action = 'expiry';
+    expiryBtn.addEventListener('click', () => openClipExpiryModal(boardId, clip, expiryBtn));
+    actions.appendChild(expiryBtn);
+
     const delBtn = document.createElement('button');
+    delBtn.type = 'button';
     delBtn.className = 'btn-delete';
-    delBtn.textContent = t.delete;
+    delBtn.textContent = t('delete');
     let deleteConfirmTimeout;
     delBtn.addEventListener('click', () => {
       if (delBtn.dataset.confirm) {
         clearTimeout(deleteConfirmTimeout);
-        deleteClip(clip.id);
+        deleteClip(boardId, clip.id);
         return;
       }
       delBtn.dataset.confirm = '1';
-      delBtn.textContent = t.sure;
+      delBtn.textContent = t('sure');
       delBtn.classList.add('btn-confirm-active');
       deleteConfirmTimeout = setTimeout(() => {
         delete delBtn.dataset.confirm;
-        delBtn.textContent = t.delete;
+        delBtn.textContent = t('delete');
         delBtn.classList.remove('btn-confirm-active');
       }, 3000);
     });
     actions.appendChild(delBtn);
   }
 
-  el.appendChild(actions);
+  article.appendChild(actions);
+  el.appendChild(article);
   return el;
 }
 
 function renderClips() {
   const container = $('#clips');
+  const nextClips = visibleClips();
+  container.setAttribute('aria-busy', 'false');
+  $('#result-count').textContent = t('results', { visible: nextClips.length, total: totalClips });
+  renderSelectionControls();
+  renderPagination();
 
   if (!clips.length) {
     renderedClipIds.clear();
-    container.innerHTML = '<div class="empty-state">' + escapeHtml(t.empty) + '</div>';
+    const item = document.createElement('li');
+    item.className = 'empty-state';
+    item.textContent = searchQuery || clipTypeFilter !== 'all' ? t('noSearchResults') : t('empty');
+    container.replaceChildren(item);
     return;
   }
 
-  container.innerHTML = '';
-  clips.forEach(clip => {
-    container.appendChild(createClipElement(clip));
+  container.replaceChildren();
+  nextClips.forEach(clip => {
+    container.appendChild(createClipElement(clip, currentBoardId));
   });
-  renderedClipIds = new Set(clips.map(c => c.id));
+  renderedClipIds = new Set(nextClips.map(c => c.id));
 }
 
-function insertClipAnimated(clip) {
-  const container = $('#clips');
-  const empty = container.querySelector('.empty-state');
-  if (empty) empty.remove();
+function startEditClip(boardId, clip, el) {
+  const content = el.querySelector('.clip-content');
+  if (!content) return;
+  content.innerHTML = '';
+  el.classList.add('editing');
 
-  const el = createClipElement(clip);
-  el.classList.add('clip-enter');
-  container.prepend(el);
-  renderedClipIds.add(clip.id);
+  const editor = document.createElement('textarea');
+  editor.className = 'clip-editor';
+  editor.value = clip.content;
+  content.appendChild(editor);
+
+  const editActions = document.createElement('div');
+  editActions.className = 'clip-edit-actions';
+  const cancelBtn = document.createElement('button');
+  cancelBtn.className = 'btn btn-secondary';
+  cancelBtn.textContent = t('cancel');
+  const saveBtn = document.createElement('button');
+  saveBtn.className = 'btn btn-primary';
+  saveBtn.textContent = t('save');
+  editActions.appendChild(cancelBtn);
+  editActions.appendChild(saveBtn);
+  content.appendChild(editActions);
+
+  const finish = () => {
+    el.classList.remove('editing');
+    renderClips();
+    focusClipElement(clip.id);
+  };
+
+  cancelBtn.addEventListener('click', finish);
+  saveBtn.addEventListener('click', async () => {
+    const nextContent = editor.value;
+    if (!nextContent.trim()) return;
+    saveBtn.disabled = true;
+    try {
+      const updated = await api(
+        'PUT',
+        '/boards/' + encodeURIComponent(boardId) + '/clips/' + encodeURIComponent(clip.id),
+        { content: nextContent },
+      );
+      const idx = clips.findIndex(c => c.id === updated.id);
+      if (idx !== -1) clips[idx] = updated;
+      clipStateVersion++;
+      finish();
+      if (searchQuery) scheduleClipsReconcile();
+    } catch {
+      saveBtn.disabled = false;
+      showToast(t('editError'));
+    }
+  });
+  editor.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') finish();
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+      event.preventDefault();
+      saveBtn.click();
+    }
+  });
+  requestAnimationFrame(() => {
+    editor.focus();
+    editor.selectionStart = editor.selectionEnd = editor.value.length;
+  });
 }
 
 // --- Clip actions ---
 
+async function copyText(text) {
+  if (window.isSecureContext && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      // Fall through to the selection-based copy method.
+    }
+  }
+  const field = document.createElement('textarea');
+  field.value = text;
+  field.readOnly = true;
+  field.style.position = 'fixed';
+  field.style.inset = '0 auto auto -9999px';
+  document.body.appendChild(field);
+  field.select();
+  let copied = false;
+  try {
+    copied = document.execCommand('copy');
+  } catch {
+    // The manual prompt below is the final copy fallback.
+  }
+  field.remove();
+  if (copied) return;
+  window.prompt(t('copyFallback'), text);
+}
+
+function clipSharePayload(clip, url) {
+  return {
+    title: t('shareTitle'),
+    text: clip.type === 'text' ? clip.content.slice(0, 180) : (clip.originalName || t(clip.type)),
+    url,
+  };
+}
+
 async function copyClip(clip, btn) {
   try {
     if (clip.type === 'text') {
-      await navigator.clipboard.writeText(clip.content);
+      await copyText(clip.content);
     } else {
+      if (!window.isSecureContext || !navigator.clipboard?.write || !window.ClipboardItem) {
+        throw new Error(t('copyFailed'));
+      }
       await navigator.clipboard.write([
         new ClipboardItem({
-          'image/png': fetch(clip.imageUrl, { credentials: 'include' })
+          'image/png': fetch(clip.imageUrl)
             .then(r => r.blob())
             .then(blob => {
               if (blob.type === 'image/png') return blob;
@@ -941,7 +2201,7 @@ async function copyClip(clip, btn) {
       btn.textContent = '\u2713';
       btn.classList.add('copy-success');
       btn._copyTimeout = setTimeout(() => {
-        btn.textContent = t.copy;
+        btn.textContent = t('copy');
         btn.classList.remove('copy-success');
       }, 1500);
     }
@@ -949,19 +2209,88 @@ async function copyClip(clip, btn) {
     if (clip.type === 'image') {
       window.open(clip.imageUrl, '_blank');
     }
-    showToast(t.copyFailed);
+    showToast(t('copyFailed'));
   }
 }
 
-function downloadClip(clip) {
-  const a = document.createElement('a');
-  a.href = clip.fileUrl || clip.imageUrl;
-  a.download = clip.originalName || clip.filename || 'file';
-  a.click();
+function isStandaloneIOS() {
+  if (navigator.standalone) return true;
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent)
+    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  return ios && window.matchMedia('(display-mode: standalone)').matches;
+}
+
+function createDownloadButton(clip) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = t('download');
+  const url = clip.fileUrl || clip.imageUrl;
+  const name = clip.originalName || clip.filename || 'file';
+  if (!isStandaloneIOS()) {
+    button.addEventListener('click', () => {
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = name;
+      a.click();
+    });
+    return button;
+  }
+
+  // Home Screen apps on iOS may preview a download link inside the app.
+  let preparedFile;
+  let releaseTimer;
+  button.addEventListener('click', async () => {
+    if (!navigator.share || !navigator.canShare) {
+      showToast(t('saveInSafari'));
+      return;
+    }
+
+    activeDownloadButtons.set(clip.id, button);
+    clearTimeout(releaseTimer);
+    const retry = Boolean(preparedFile);
+    let file = preparedFile;
+    preparedFile = null;
+    button.disabled = true;
+    try {
+      if (!file) {
+        button.textContent = t('downloading');
+        const response = await fetch(url);
+        if (!response.ok) throw new Error(response.statusText);
+        const blob = await response.blob();
+        file = new File([blob], name, { type: blob.type || clip.mimeType });
+      }
+
+      const data = { files: [file] };
+      if (!navigator.canShare(data)) {
+        showToast(t('saveInSafari'));
+        return;
+      }
+      await navigator.share(data);
+    } catch (error) {
+      if (error.name === 'AbortError') return;
+      if (file && !retry && error.name === 'NotAllowedError') {
+        // A slow fetch can outlive WebKit's user activation. Retry on a fresh tap.
+        preparedFile = file;
+        releaseTimer = setTimeout(() => {
+          preparedFile = null;
+          activeDownloadButtons.delete(clip.id);
+          button.textContent = t('download');
+        }, 60000);
+      } else {
+        showToast(t(file ? 'saveInSafari' : 'downloadFailed'));
+      }
+    } finally {
+      if (!preparedFile) activeDownloadButtons.delete(clip.id);
+      button.disabled = false;
+      button.textContent = t(preparedFile ? 'saveToFiles' : 'download');
+    }
+  });
+  return button;
 }
 
 // --- Event handlers ---
 
+// Global paste: capture images anywhere
 document.addEventListener('paste', (e) => {
   const items = Array.from(e.clipboardData.items);
   const imageItem = items.find(i => i.type.startsWith('image/'));
@@ -969,12 +2298,12 @@ document.addEventListener('paste', (e) => {
   if (imageItem) {
     e.preventDefault();
     const blob = imageItem.getAsFile();
-    const reader = new FileReader();
-    reader.onload = () => sendClip('image', reader.result);
-    reader.readAsDataURL(blob);
+    uploadBlob(blob, 'image', undefined, currentBoardId);
   }
+  // Text paste in textarea: default behavior handles it
 });
 
+// Drag & drop
 let dragCounter = 0;
 
 function isFileDrag(e) {
@@ -987,6 +2316,7 @@ document.addEventListener('dragenter', (e) => {
   e.preventDefault();
   dragCounter++;
   $('#drop-overlay').classList.add('visible');
+  $('#drop-overlay').setAttribute('aria-hidden', 'false');
 });
 
 document.addEventListener('dragleave', (e) => {
@@ -996,6 +2326,7 @@ document.addEventListener('dragleave', (e) => {
   if (dragCounter <= 0) {
     dragCounter = 0;
     $('#drop-overlay').classList.remove('visible');
+    $('#drop-overlay').setAttribute('aria-hidden', 'true');
   }
 });
 
@@ -1009,26 +2340,43 @@ document.addEventListener('drop', (e) => {
   e.preventDefault();
   dragCounter = 0;
   $('#drop-overlay').classList.remove('visible');
+  $('#drop-overlay').setAttribute('aria-hidden', 'true');
 
+  const boardId = currentBoardId;
   const files = Array.from(e.dataTransfer.files);
   files.forEach(file => {
-    const reader = new FileReader();
     if (file.type.startsWith('image/')) {
-      reader.onload = () => sendClip('image', reader.result);
+      uploadBlob(file, 'image', file.name, boardId);
     } else {
-      reader.onload = () => sendClip('file', reader.result, file.name);
+      uploadBlob(file, 'file', file.name, boardId);
     }
-    reader.readAsDataURL(file);
   });
 });
 
-function sendText() {
+// Send text
+async function sendText() {
   const textarea = $('#text-input');
-  const text = textarea.value.trim();
-  if (!text) return;
-  sendClip('text', text);
-  textarea.value = '';
-  textarea.style.height = 'auto';
+  const boardId = currentBoardId;
+  if (!navigator.onLine
+    || textSendInFlightBoards.has(boardId)) return;
+  const text = textarea.value;
+  if (!text.trim()) return;
+  saveDraft(boardId, text);
+  textSendInFlightBoards.add(boardId);
+  updateComposerState();
+  try {
+    await sendClip(boardId, 'text', text);
+    if (draftFor(boardId) === text) saveDraft(boardId, '');
+    if (currentBoardId === boardId && textarea.value === text) {
+      textarea.value = '';
+      textarea.style.height = 'auto';
+    }
+  } catch {
+    // Keep the exact draft for retry, including leading and trailing whitespace.
+  } finally {
+    textSendInFlightBoards.delete(boardId);
+    updateComposerState();
+  }
 }
 
 $('#text-input').addEventListener('keydown', (e) => {
@@ -1036,36 +2384,126 @@ $('#text-input').addEventListener('keydown', (e) => {
     e.preventDefault();
     sendText();
   }
-  if (e.key === 'Tab') {
-    e.preventDefault();
-    const ta = e.target;
-    const start = ta.selectionStart;
-    const end = ta.selectionEnd;
-    ta.value = ta.value.substring(0, start) + '\t' + ta.value.substring(end);
-    ta.selectionStart = ta.selectionEnd = start + 1;
-  }
 });
 
 $('#send-btn').addEventListener('click', sendText);
 
-$('#file-btn').addEventListener('click', () => $('#file-input').click());
+function scheduleFilterReload(delay = 300) {
+  clearTimeout(searchDebounceTimer);
+  loadClipsRequestId++;
+  nextClipsCursor = null;
+  clipsLoadingMore = false;
+  selectionMode = false;
+  selectedClipIds.clear();
+  $('#clips').setAttribute('aria-busy', 'true');
+  $('#result-count').textContent = t('loading');
+  renderSelectionControls();
+  renderPagination();
+  searchDebounceTimer = setTimeout(() => {
+    loadClips(currentBoardId, { append: false }).catch(error => {
+      showToast(error.message || t('syncError'));
+    });
+  }, delay);
+}
+
+$('#search-input').addEventListener('input', (event) => {
+  searchQuery = event.target.value.trim();
+  scheduleFilterReload();
+});
+
+$('#type-filter').addEventListener('change', (event) => {
+  clipTypeFilter = event.target.value;
+  scheduleFilterReload(0);
+});
+
+$('#load-more').addEventListener('click', async () => {
+  const button = $('#load-more');
+  try {
+    await loadClips(currentBoardId, { append: true });
+  } catch (error) {
+    showToast(error.message || t('syncError'));
+    if (button.isConnected) button.focus();
+  }
+});
+
+$('#selection-toggle').addEventListener('click', () => setSelectionMode(!selectionMode));
+
+$('#select-all-visible').addEventListener('change', (event) => {
+  for (const clip of clips) {
+    if (event.target.checked) selectedClipIds.add(clip.id);
+    else selectedClipIds.delete(clip.id);
+  }
+  renderClips();
+});
+
+$('#bulk-delete').addEventListener('click', async () => {
+  const ids = Array.from(selectedClipIds);
+  if (!ids.length || !confirm(t('bulkConfirm', { count: ids.length }))) return;
+  const boardId = currentBoardId;
+  const button = $('#bulk-delete');
+  button.disabled = true;
+  let deleted = 0;
+  try {
+    try {
+      const status = await api('GET', '/status');
+      if (Number.isSafeInteger(status.limits?.maxBulkDelete) && status.limits.maxBulkDelete > 0) {
+        bulkDeleteLimit = status.limits.maxBulkDelete;
+      }
+    } catch {
+      // The conservative default still matches the server default.
+    }
+    for (let offset = 0; offset < ids.length; offset += bulkDeleteLimit) {
+      const batch = ids.slice(offset, offset + bulkDeleteLimit);
+      const result = await api(
+        'POST',
+        '/boards/' + encodeURIComponent(boardId) + '/clips/bulk-delete',
+        { ids: batch },
+      );
+      deleted += Number(result.deleted) || 0;
+    }
+    if (boardId === currentBoardId) {
+      selectionMode = false;
+      selectedClipIds.clear();
+      await loadClips(boardId, { append: false });
+      showToast(t('bulkDeleted', { count: deleted }));
+      $('#selection-toggle').focus();
+    }
+  } catch (error) {
+    if (boardId === currentBoardId) {
+      selectionMode = false;
+      selectedClipIds.clear();
+      await loadClips(boardId, { append: false }).catch(() => {});
+    }
+    const prefix = deleted ? `${t('bulkDeleted', { count: deleted })}. ` : '';
+    showToast(prefix + (error.message || t('bulkError')));
+  }
+});
+
+// File picker
+$('#file-btn').addEventListener('click', () => {
+  filePickerBoardId = currentBoardId;
+  $('#file-input').click();
+});
 $('#file-input').addEventListener('change', (e) => {
+  const boardId = filePickerBoardId || currentBoardId;
   const files = Array.from(e.target.files);
   files.forEach(file => {
-    const reader = new FileReader();
     if (file.type.startsWith('image/')) {
-      reader.onload = () => sendClip('image', reader.result);
+      uploadBlob(file, 'image', file.name, boardId);
     } else {
-      reader.onload = () => sendClip('file', reader.result, file.name);
+      uploadBlob(file, 'file', file.name, boardId);
     }
-    reader.readAsDataURL(file);
   });
+  filePickerBoardId = null;
   e.target.value = '';
 });
 
+// Auto-resize textarea
 $('#text-input').addEventListener('input', function () {
+  saveDraft(currentBoardId, this.value);
   this.style.height = 'auto';
   this.style.height = Math.min(this.scrollHeight, 300) + 'px';
+  updateComposerState();
 });
 
 // --- Utilities ---
@@ -1074,11 +2512,6 @@ function escapeHtml(text) {
   const div = document.createElement('div');
   div.textContent = text;
   return div.innerHTML;
-}
-
-function linkify(text) {
-  const escaped = escapeHtml(text);
-  return escaped.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
 }
 
 function fileIcon(name) {
@@ -1106,13 +2539,13 @@ function formatSize(bytes) {
 
 function timeAgo(ts) {
   const sec = Math.floor((Date.now() - ts) / 1000);
-  if (sec < 60) return t.justNow;
+  if (sec < 60) return t('justNow');
   const min = Math.floor(sec / 60);
-  if (min < 60) return min + t.minAgo;
+  if (min < 60) return t('minutesAgo', { count: min });
   const hrs = Math.floor(min / 60);
-  if (hrs < 24) return hrs + t.hrsAgo;
+  if (hrs < 24) return t('hoursAgo', { count: hrs });
   const days = Math.floor(hrs / 24);
-  return days + t.daysAgo;
+  return t('daysAgo', { count: days });
 }
 
 function updateTitle() {
@@ -1125,48 +2558,119 @@ function showToast(msg) {
   const toast = document.createElement('div');
   toast.className = 'toast';
   toast.textContent = msg;
-  document.body.appendChild(toast);
+  ($('#toast-region') || document.body).appendChild(toast);
   requestAnimationFrame(() => toast.classList.add('show'));
   setTimeout(() => {
     toast.classList.remove('show');
     setTimeout(() => toast.remove(), 300);
-  }, 2000);
+  }, 3500);
 }
 
 // --- New board modal ---
 
-function openNewBoardModal() {
-  $('#modal-name').value = '';
-  $('#modal-expires').value = '';
-  $('#modal-password').value = '';
-  $('#modal-password-label').classList.add('hidden');
-  $('#new-board-modal').classList.add('visible');
-  setTimeout(() => $('#modal-name').focus(), 50);
+function dialogFocusTarget(dialog) {
+  const opener = dialogOpeners.get(dialog);
+  if (isAvailableFocusTarget(opener)) return opener;
+  const fallback = dialogFocusFallbacks.get(dialog);
+  const fallbackTarget = typeof fallback === 'function' ? fallback() : fallback;
+  if (isAvailableFocusTarget(fallbackTarget)) return fallbackTarget;
+  return document.querySelector('[role="tab"][aria-selected="true"], #selection-toggle, #add-board-btn');
 }
 
-$('#modal-expires').addEventListener('change', () => {
-  const isNever = $('#modal-expires').value === '';
-  $('#modal-password-label').classList.toggle('hidden', !isNever);
-  if (!isNever) $('#modal-password').value = '';
-});
+function isAvailableFocusTarget(target) {
+  if (!(target instanceof HTMLElement) || !target.isConnected || target.hidden) return false;
+  if (target.matches(':disabled') || target.closest('[hidden]')) return false;
+  if (typeof target.checkVisibility === 'function' && !target.checkVisibility()) return false;
+  const closedDetails = target.closest('details:not([open])');
+  return !closedDetails || target.matches('summary');
+}
+
+function restoreDialogFocus(dialog) {
+  const restore = () => dialogFocusTarget(dialog)?.focus();
+  restore();
+  requestAnimationFrame(() => {
+    restore();
+    dialogOpeners.delete(dialog);
+    dialogFocusFallbacks.delete(dialog);
+  });
+}
+
+function openDialog(dialog, initialFocus, opener = document.activeElement, fallbackFocus = null) {
+  dialogOpeners.set(dialog, opener instanceof HTMLElement ? opener : null);
+  if (fallbackFocus) dialogFocusFallbacks.set(dialog, fallbackFocus);
+  else dialogFocusFallbacks.delete(dialog);
+  if (typeof dialog.showModal === 'function') dialog.showModal();
+  else dialog.setAttribute('open', '');
+  requestAnimationFrame(() => initialFocus?.focus());
+}
+
+function closeDialog(dialog) {
+  if (dialog.open && typeof dialog.close === 'function') dialog.close();
+  else {
+    dialog.removeAttribute('open');
+    restoreDialogFocus(dialog);
+  }
+}
+
+function prepareDialog(dialog) {
+  dialog.addEventListener('close', () => {
+    restoreDialogFocus(dialog);
+  });
+  dialog.addEventListener('click', (event) => {
+    if (event.target !== dialog) return;
+    const rect = dialog.getBoundingClientRect();
+    const inside = event.clientX >= rect.left && event.clientX <= rect.right
+      && event.clientY >= rect.top && event.clientY <= rect.bottom;
+    if (!inside) closeDialog(dialog);
+  });
+}
+
+function openNewBoardModal(event) {
+  if (currentUser && currentUser.role !== 'admin') {
+    showToast('Only an admin can create private rooms');
+    return;
+  }
+  $('#modal-name').value = '';
+  $('#modal-expires').value = '';
+  if ($('#modal-password')) $('#modal-password').value = '';
+  updateNewBoardCreateState();
+  openDialog($('#new-board-modal'), $('#modal-name'), event?.currentTarget);
+}
 
 function closeNewBoardModal() {
-  $('#new-board-modal').classList.remove('visible');
+  closeDialog($('#new-board-modal'));
 }
 
 $('#modal-cancel').addEventListener('click', closeNewBoardModal);
 
-$('#new-board-modal').addEventListener('click', (e) => {
-  if (e.target === $('#new-board-modal')) closeNewBoardModal();
-});
+function updateNewBoardCreateState() {
+  const nameOk = Boolean($('#modal-name').value.trim());
+  const passwordOk = Boolean($('#modal-password')?.value) || currentUser?.role !== 'admin';
+  $('#modal-create').disabled = !nameOk || (currentUser?.role === 'admin' && !passwordOk);
+}
 
-$('#modal-create').addEventListener('click', () => {
+$('#modal-name').addEventListener('input', updateNewBoardCreateState);
+$('#modal-password')?.addEventListener('input', updateNewBoardCreateState);
+
+$('#modal-create').addEventListener('click', async () => {
   const name = $('#modal-name').value.trim();
   if (!name) return;
   const expiresIn = $('#modal-expires').value;
-  const password = $('#modal-password').value;
-  createBoard(name, expiresIn || null, password || null);
-  closeNewBoardModal();
+  const password = $('#modal-password')?.value || '';
+  const button = $('#modal-create');
+  button.disabled = true;
+  try {
+    const board = await createBoard(name, expiresIn || null, password);
+    selectBoard(board.id);
+    const activeTab = document.querySelector(`.tab[data-board-id="${CSS.escape(board.id)}"]`);
+    requestAnimationFrame(() => activeTab?.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+    dialogOpeners.set($('#new-board-modal'), $('#text-input'));
+    closeNewBoardModal();
+  } catch (error) {
+    showToast(error.message);
+  } finally {
+    updateNewBoardCreateState();
+  }
 });
 
 $('#modal-name').addEventListener('keydown', (e) => {
@@ -1174,95 +2678,50 @@ $('#modal-name').addEventListener('keydown', (e) => {
     e.preventDefault();
     $('#modal-create').click();
   }
-  if (e.key === 'Escape') closeNewBoardModal();
-});
-
-// --- Board password modal ---
-
-let boardPasswordBoardId = null;
-
-function openBoardPasswordModal(boardId) {
-  boardPasswordBoardId = boardId;
-  $('#board-password-title').textContent = t.boardPassword;
-  $('#board-password-desc').textContent = t.boardPasswordPrompt;
-  $('#board-password-input').value = '';
-  $('#board-password-error').classList.add('hidden');
-  $('#board-password-modal').classList.add('visible');
-  setTimeout(() => $('#board-password-input').focus(), 50);
-}
-
-function closeBoardPasswordModal() {
-  $('#board-password-modal').classList.remove('visible');
-  boardPasswordBoardId = null;
-}
-
-$('#board-password-cancel').addEventListener('click', closeBoardPasswordModal);
-
-$('#board-password-modal').addEventListener('click', (e) => {
-  if (e.target === $('#board-password-modal')) closeBoardPasswordModal();
-});
-
-$('#board-password-submit').addEventListener('click', async () => {
-  if (!boardPasswordBoardId) return;
-  const password = $('#board-password-input').value;
-  if (!password) return;
-  $('#board-password-error').classList.add('hidden');
-  try {
-    await api('PUT', '/boards/' + boardPasswordBoardId, { unlock: true, password });
-    closeBoardPasswordModal();
-    loadClips().catch(() => {});
-  } catch (e) {
-    $('#board-password-error').textContent = e.message || 'Invalid password';
-    $('#board-password-error').classList.remove('hidden');
-    $('#board-password-input').value = '';
-    $('#board-password-input').focus();
-  }
-});
-
-$('#board-password-input').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') {
-    e.preventDefault();
-    $('#board-password-submit').click();
-  }
-  if (e.key === 'Escape') closeBoardPasswordModal();
 });
 
 // --- Unlock modal ---
 
 let unlockBoardId = null;
 
-function openUnlockModal(board) {
+function openUnlockModal(board, opener) {
   unlockBoardId = board.id;
-  $('#unlock-title').textContent = t.unlockTitle;
-  $('#unlock-prompt').textContent = t.unlockPrompt.replace('%s', board.name);
+  $('#unlock-title').textContent = t('unlockTitle');
+  $('#unlock-prompt').textContent = t('unlockPrompt', { name: board.name });
   $('#unlock-input').value = '';
   $('#unlock-input').dataset.expected = board.name;
   $('#unlock-confirm').disabled = true;
-  $('#unlock-confirm').textContent = t.unlock;
-  $('#unlock-cancel').textContent = t.cancel;
-  $('#unlock-modal').classList.add('visible');
-  setTimeout(() => $('#unlock-input').focus(), 50);
+  $('#unlock-confirm').textContent = t('unlock');
+  $('#unlock-cancel').textContent = t('cancel');
+  openDialog($('#unlock-modal'), $('#unlock-input'), opener);
 }
 
 function closeUnlockModal() {
-  $('#unlock-modal').classList.remove('visible');
-  unlockBoardId = null;
+  closeDialog($('#unlock-modal'));
 }
 
 $('#unlock-cancel').addEventListener('click', closeUnlockModal);
-
-$('#unlock-modal').addEventListener('click', (e) => {
-  if (e.target === $('#unlock-modal')) closeUnlockModal();
-});
 
 $('#unlock-input').addEventListener('input', () => {
   $('#unlock-confirm').disabled = $('#unlock-input').value !== $('#unlock-input').dataset.expected;
 });
 
-$('#unlock-confirm').addEventListener('click', () => {
+$('#unlock-confirm').addEventListener('click', async () => {
   if (!unlockBoardId || $('#unlock-confirm').disabled) return;
-  api('PUT', '/boards/' + unlockBoardId, { locked: false });
-  closeUnlockModal();
+  const boardId = unlockBoardId;
+  const button = $('#unlock-confirm');
+  button.disabled = true;
+  try {
+    const updated = await api('PUT', '/boards/' + encodeURIComponent(boardId), { locked: false });
+    const index = boards.findIndex(board => board.id === boardId);
+    if (index !== -1) boards[index] = updated;
+    renderTabs();
+    renderClips();
+    closeUnlockModal();
+  } catch (error) {
+    showToast(error.message || t('boardUpdateError'));
+    button.disabled = false;
+  }
 });
 
 $('#unlock-input').addEventListener('keydown', (e) => {
@@ -1270,231 +2729,778 @@ $('#unlock-input').addEventListener('keydown', (e) => {
     e.preventDefault();
     $('#unlock-confirm').click();
   }
-  if (e.key === 'Escape') closeUnlockModal();
 });
 
-// --- Admin panel ---
+$('#unlock-modal').addEventListener('close', () => { unlockBoardId = null; });
 
-let adminUsers = [];
+// --- Board management modal ---
 
-function openAdminModal() {
-  $('#admin-modal').classList.add('visible');
-  switchAdminTab('users');
-  loadAdminUsers();
-}
-
-function closeAdminModal() {
-  $('#admin-modal').classList.remove('visible');
-}
-
-function switchAdminTab(tab) {
-  document.querySelectorAll('.admin-tab').forEach(btn => {
-    btn.classList.toggle('active', btn.dataset.tab === tab);
-  });
-  document.querySelectorAll('.admin-tab-content').forEach(content => {
-    content.classList.toggle('active', content.id === `admin-${tab}-tab`);
-  });
-}
-
-async function loadAdminUsers() {
-  try {
-    adminUsers = await api('GET', '/admin/users');
-    renderAdminUsers();
-  } catch (e) {
-    showToast('Failed to load users');
+function configureManageBoardModal(board) {
+  const index = boards.findIndex(item => item.id === board.id);
+  $('#manage-title').textContent = t('manageBoard', { name: board.name });
+  $('#manage-name').value = board.name;
+  $('#manage-name').disabled = !!board.locked;
+  $('#manage-save').disabled = !!board.locked;
+  $('#manage-lock').textContent = board.locked ? t('unlock') : t('lock');
+  $('#manage-lock').disabled = false;
+  $('#manage-delete').disabled = !!board.locked;
+  $('#manage-left').disabled = index <= 1;
+  $('#manage-right').disabled = index === -1 || index >= boards.length - 1;
+  const passwordField = $('#manage-password');
+  if (passwordField) {
+    passwordField.value = '';
+    passwordField.disabled = !!board.locked;
   }
+  const passwordSave = $('#manage-password-save');
+  if (passwordSave) passwordSave.disabled = !!board.locked;
 }
 
-function renderAdminUsers() {
-  const container = $('#users-list');
-  if (!adminUsers.length) {
-    container.innerHTML = '<div class="empty-state" style="padding:24px">No users</div>';
+function openManageBoardModal(board, opener) {
+  manageBoardId = board.id;
+  configureManageBoardModal(board);
+  openDialog($('#manage-board-modal'), board.locked ? $('#manage-lock') : $('#manage-name'), opener);
+  if (!board.locked) requestAnimationFrame(() => $('#manage-name').select());
+}
+
+function closeManageBoardModal() {
+  closeDialog($('#manage-board-modal'));
+}
+
+function managedBoard() {
+  return boards.find(board => board.id === manageBoardId);
+}
+
+$('#manage-close').addEventListener('click', closeManageBoardModal);
+$('#manage-board-modal').addEventListener('close', () => { manageBoardId = null; });
+
+$('#manage-save').addEventListener('click', async () => {
+  const board = managedBoard();
+  const name = $('#manage-name').value.trim();
+  if (!board || board.locked || !name) return;
+  const button = $('#manage-save');
+  button.disabled = true;
+  try {
+    const updated = await api('PUT', '/boards/' + encodeURIComponent(board.id), { name });
+    const index = boards.findIndex(item => item.id === board.id);
+    if (index !== -1) boards[index] = updated;
+    renderTabs();
+    configureManageBoardModal(updated);
+  } catch (error) {
+    showToast(error.message || t('boardUpdateError'));
+  } finally {
+    button.disabled = !!managedBoard()?.locked;
+  }
+});
+
+$('#manage-name').addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    $('#manage-save').click();
+  }
+});
+
+$('#manage-lock').addEventListener('click', async () => {
+  const board = managedBoard();
+  if (!board) return;
+  if (board.locked) {
+    const opener = dialogOpeners.get($('#manage-board-modal'));
+    closeManageBoardModal();
+    openUnlockModal(board, opener);
     return;
   }
-  container.innerHTML = '';
-  adminUsers.forEach(user => {
-    const item = document.createElement('div');
-    item.className = 'user-item';
-    const info = document.createElement('div');
-    info.className = 'user-info';
-    const username = document.createElement('span');
-    username.className = 'username';
-    username.textContent = user.username;
-    const role = document.createElement('span');
-    role.className = 'role';
-    role.textContent = user.role === 'admin' ? t.roleAdmin : t.roleUser;
-    info.appendChild(username);
-    info.appendChild(role);
-    const actions = document.createElement('div');
-    actions.className = 'user-actions';
-    if (user.id !== 'admin') {
-      const editBtn = document.createElement('button');
-      editBtn.textContent = t.edit;
-      editBtn.addEventListener('click', () => openUserModal(user));
-      actions.appendChild(editBtn);
-      const delBtn = document.createElement('button');
-      delBtn.className = 'btn-delete-user';
-      delBtn.textContent = t.delete;
-      delBtn.addEventListener('click', () => deleteUser(user.id));
-      actions.appendChild(delBtn);
+  const button = $('#manage-lock');
+  button.disabled = true;
+  try {
+    const updated = await api('PUT', '/boards/' + encodeURIComponent(board.id), { locked: true });
+    const index = boards.findIndex(item => item.id === board.id);
+    if (index !== -1) boards[index] = updated;
+    renderTabs();
+    renderClips();
+    configureManageBoardModal(updated);
+  } catch (error) {
+    showToast(error.message || t('boardUpdateError'));
+    button.disabled = false;
+  }
+});
+
+async function moveManagedBoard(direction) {
+  const board = managedBoard();
+  if (!board) return;
+  const index = boards.findIndex(item => item.id === board.id);
+  const target = boards[index + direction];
+  if (!target || target.id === 'default') return;
+  await reorderBoard(board.id, target.id);
+  const updated = managedBoard();
+  if (updated) configureManageBoardModal(updated);
+}
+
+$('#manage-password-save')?.addEventListener('click', async () => {
+  const board = managedBoard();
+  const password = $('#manage-password')?.value || '';
+  if (!board || board.locked) return;
+  if (password.length < 4) {
+    showToast(t('roomPasswordTooShort'));
+    return;
+  }
+  const button = $('#manage-password-save');
+  button.disabled = true;
+  try {
+    const updated = await api('PUT', '/boards/' + encodeURIComponent(board.id), { password });
+    const index = boards.findIndex(item => item.id === board.id);
+    if (index !== -1) boards[index] = updated;
+    renderTabs();
+    configureManageBoardModal(updated);
+    showToast(t('roomPasswordSaved'));
+  } catch (error) {
+    showToast(error.message || t('boardUpdateError'));
+  } finally {
+    if (button.isConnected) button.disabled = !!managedBoard()?.locked;
+  }
+});
+
+$('#manage-left').addEventListener('click', () => moveManagedBoard(-1));
+$('#manage-right').addEventListener('click', () => moveManagedBoard(1));
+
+$('#manage-delete').addEventListener('click', async () => {
+  const board = managedBoard();
+  if (!board || board.locked) return;
+  try {
+    const deleted = await deleteBoard(board.id);
+    if (deleted) closeManageBoardModal();
+  } catch (error) {
+    showToast(error.message || t('boardDeleteError'));
+  }
+});
+
+// --- Clip expiry modal ---
+
+function clipActionElement(boardId, clipId, action) {
+  if (boardId !== currentBoardId) return null;
+  const card = document.querySelector(`.clip[data-id="${CSS.escape(clipId)}"]`);
+  const requested = card?.querySelector(`[data-action="${action}"]`) || null;
+  if (isAvailableFocusTarget(requested)) return requested;
+  return card?.querySelector('.clip-actions button') || null;
+}
+
+function openClipExpiryModal(boardId, clip, opener) {
+  expiryClipContext = { boardId, clipId: clip.id };
+  $('#clip-expiry-current').textContent = clip.expiresAt ? clipExpiryText(clip) : t('expiryCurrentNever');
+  $('#clip-expiry-value').value = 'unchanged';
+  $('#clip-expiry-save').disabled = true;
+  openDialog(
+    $('#clip-expiry-modal'),
+    $('#clip-expiry-value'),
+    opener,
+    () => clipActionElement(boardId, clip.id, 'expiry'),
+  );
+}
+
+function closeClipExpiryModal() {
+  closeDialog($('#clip-expiry-modal'));
+}
+
+$('#clip-expiry-cancel').addEventListener('click', closeClipExpiryModal);
+$('#clip-expiry-modal').addEventListener('close', () => { expiryClipContext = null; });
+$('#clip-expiry-value').addEventListener('change', () => {
+  $('#clip-expiry-save').disabled = $('#clip-expiry-value').value === 'unchanged';
+});
+$('#clip-expiry-save').addEventListener('click', async () => {
+  if (!expiryClipContext) return;
+  const context = { ...expiryClipContext };
+  const value = $('#clip-expiry-value').value;
+  if (value === 'unchanged') {
+    closeClipExpiryModal();
+    return;
+  }
+  const button = $('#clip-expiry-save');
+  button.disabled = true;
+  try {
+    await updateClipMetadata(
+      context.boardId,
+      context.clipId,
+      value ? { expiresIn: Number(value) } : { expiresAt: null },
+    );
+    closeClipExpiryModal();
+  } catch {
+    // updateClipMetadata already reports the error and keeps the dialog open.
+  } finally {
+    button.disabled = false;
+  }
+});
+
+// --- Share modal ---
+
+function openShareModal(boardId, clip, opener) {
+  const url = clipLink(boardId, clip.id);
+  const context = { boardId, clipId: clip.id, clip, url };
+  shareClipContext = context;
+  const dialog = $('#share-modal');
+  const image = $('#share-qr');
+  const frame = $('#share-qr-frame');
+  const status = $('#share-qr-status');
+  const nativeButton = $('#share-native');
+  const copyButton = $('#share-copy');
+
+  $('#share-link').value = url;
+  nativeButton.hidden = typeof navigator.share !== 'function';
+  nativeButton.disabled = false;
+  copyButton.disabled = false;
+  copyButton.textContent = t('copyLink');
+  image.hidden = true;
+  image.removeAttribute('src');
+  status.hidden = false;
+  status.textContent = t('shareQrLoading');
+  frame.setAttribute('aria-busy', 'true');
+
+  image.onload = () => {
+    if (shareClipContext !== context) return;
+    image.hidden = false;
+    status.hidden = true;
+    frame.setAttribute('aria-busy', 'false');
+  };
+  image.onerror = () => {
+    if (shareClipContext !== context) return;
+    image.hidden = true;
+    status.hidden = false;
+    status.textContent = t('shareQrError');
+    frame.setAttribute('aria-busy', 'false');
+  };
+
+  const params = new URLSearchParams({ boardId, clipId: clip.id, lang });
+  const initialFocus = nativeButton.hidden ? copyButton : nativeButton;
+  openDialog(
+    dialog,
+    initialFocus,
+    opener,
+    () => clipActionElement(boardId, clip.id, 'share'),
+  );
+  image.src = `/api/share/qr?${params}`;
+}
+
+function closeShareModal() {
+  closeDialog($('#share-modal'));
+}
+
+$('#share-link').addEventListener('focus', (event) => event.currentTarget.select());
+$('#share-close').addEventListener('click', closeShareModal);
+$('#share-modal').addEventListener('close', () => {
+  const image = $('#share-qr');
+  image.onload = null;
+  image.onerror = null;
+  image.removeAttribute('src');
+  image.hidden = true;
+  clearTimeout($('#share-copy')._copyTimeout);
+  shareClipContext = null;
+});
+
+$('#share-native').addEventListener('click', async () => {
+  const context = shareClipContext;
+  if (!context || typeof navigator.share !== 'function') return;
+  const button = $('#share-native');
+  button.disabled = true;
+  try {
+    await navigator.share(clipSharePayload(context.clip, context.url));
+    closeShareModal();
+  } catch (error) {
+    if (error.name !== 'AbortError') showToast(t('shareError'));
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$('#share-copy').addEventListener('click', async () => {
+  const context = shareClipContext;
+  if (!context) return;
+  const button = $('#share-copy');
+  button.disabled = true;
+  try {
+    await copyText(context.url);
+    showToast(t('linkCopied'));
+    clearTimeout(button._copyTimeout);
+    button.textContent = `✓ ${t('copied')}`;
+    button._copyTimeout = setTimeout(() => { button.textContent = t('copyLink'); }, 1500);
+  } catch {
+    showToast(t('copyFailed'));
+  } finally {
+    button.disabled = false;
+  }
+});
+
+// --- Storage and maintenance modal ---
+
+function formatStorageSize(bytes) {
+  const value = Number(bytes) || 0;
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 ** 2) return `${(value / 1024).toFixed(1)} KB`;
+  if (value < 1024 ** 3) return `${(value / (1024 ** 2)).toFixed(1)} MB`;
+  return `${(value / (1024 ** 3)).toFixed(2)} GB`;
+}
+
+function addStorageDetail(list, label, value) {
+  const term = document.createElement('dt');
+  term.textContent = label;
+  const description = document.createElement('dd');
+  description.textContent = String(value);
+  list.append(term, description);
+}
+
+async function loadStorageStatus() {
+  const section = $('#storage-status');
+  const label = $('#storage-usage-label');
+  const refresh = $('#storage-refresh');
+  section.setAttribute('aria-busy', 'true');
+  label.textContent = t('storageLoading');
+  refresh.disabled = true;
+  try {
+    const status = await api('GET', '/status');
+    if (Number.isSafeInteger(status.limits?.maxBulkDelete) && status.limits.maxBulkDelete > 0) {
+      bulkDeleteLimit = status.limits.maxBulkDelete;
     }
-    item.appendChild(info);
-    item.appendChild(actions);
-    container.appendChild(item);
+    const used = Number(status.storage?.usedBytes) || 0;
+    const active = Number(status.storage?.activeUploadBytes) || 0;
+    const max = Math.max(1, Number(status.storage?.maxBytes) || 1);
+    const occupied = Math.min(max, used + active);
+    const percent = Math.min(100, Math.round((occupied / max) * 100));
+    const progress = $('#storage-progress');
+    progress.max = max;
+    progress.value = occupied;
+    label.textContent = t('storageUsed', {
+      used: formatStorageSize(occupied),
+      max: formatStorageSize(max),
+      percent,
+    });
+    const details = $('#storage-details');
+    details.replaceChildren();
+    addStorageDetail(details, t('boardsCount'), status.boards ?? 0);
+    addStorageDetail(details, t('clipsCount'), status.clips ?? 0);
+    addStorageDetail(details, t('connectionsCount'), status.websocketClients ?? 0);
+    addStorageDetail(details, t('perBoardLimit'), status.limits?.maxClipsPerBoard ?? '—');
+    addStorageDetail(details, t('totalLimit'), status.limits?.maxTotalClips ?? '—');
+  } catch (error) {
+    label.textContent = `${t('statusError')}: ${error.message}`;
+  } finally {
+    section.setAttribute('aria-busy', 'false');
+    refresh.disabled = false;
+  }
+}
+
+function resetCleanupPreview() {
+  cleanupPreviewState = null;
+  $('#cleanup-result').textContent = '';
+  $('#cleanup-confirm').hidden = true;
+}
+
+function cleanupRequestBody(dryRun) {
+  const age = Number($('#cleanup-age').value);
+  const body = { dryRun, olderThan: Date.now() - age };
+  if ($('#cleanup-scope').value === 'board') body.boardId = currentBoardId;
+  return body;
+}
+
+function cleanupCounts(result, dryRun) {
+  const source = dryRun ? result.matched : result.deleted;
+  const boards = Number(source?.boards) || 0;
+  const clipsCount = Number(source?.clips) || 0;
+  const orphans = Number(source?.orphans) || 0;
+  const count = boards + clipsCount + orphans;
+  const bytes = Number(result.reclaimedBytes) || 0;
+  return { count, bytes, boards, clips: clipsCount, orphans };
+}
+
+function openStorageModal(event) {
+  resetCleanupPreview();
+  setHeaderToolsOpen(false);
+  openDialog(
+    $('#storage-modal'),
+    $('#storage-title'),
+    event?.currentTarget,
+    $('#header-menu-toggle'),
+  );
+  loadStorageStatus();
+}
+
+$('#storage-refresh').addEventListener('click', loadStorageStatus);
+$('#storage-close').addEventListener('click', () => closeDialog($('#storage-modal')));
+$('#cleanup-scope').addEventListener('change', resetCleanupPreview);
+$('#cleanup-age').addEventListener('change', resetCleanupPreview);
+
+$('#cleanup-preview').addEventListener('click', async () => {
+  const button = $('#cleanup-preview');
+  button.disabled = true;
+  resetCleanupPreview();
+  try {
+    const request = cleanupRequestBody(true);
+    const result = await api('POST', '/maintenance/cleanup', request);
+    const summary = cleanupCounts(result, true);
+    cleanupPreviewState = { request: { ...request, dryRun: false }, ...summary };
+    $('#cleanup-result').textContent = `${t('cleanupPreviewResult', {
+      count: summary.count,
+      bytes: formatStorageSize(summary.bytes),
+    })}. ${t('cleanupBreakdown', summary)}`;
+    $('#cleanup-confirm').hidden = summary.count === 0;
+  } catch (error) {
+    $('#cleanup-result').textContent = `${t('cleanupError')}: ${error.message}`;
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$('#cleanup-confirm').addEventListener('click', async () => {
+  const preview = cleanupPreviewState;
+  if (!preview) return;
+  const message = t('cleanupConfirmPrompt', {
+    count: preview.count,
+    bytes: formatStorageSize(preview.bytes),
   });
-}
-
-function openUserModal(user) {
-  const isEdit = !!user;
-  $('#user-modal-title').textContent = isEdit ? t.editUser : t.addUserTitle;
-  $('#user-modal-id').value = user ? user.id : '';
-  $('#user-modal-username').value = user ? user.username : '';
-  $('#user-modal-password').value = '';
-  $('#user-modal-password').placeholder = isEdit ? 'Leave empty to keep current' : '';
-  $('#user-modal-role').value = user ? user.role : 'user';
-  $('#user-modal-password-label').textContent = isEdit ? 'New Password (optional)' : t.loginPassword;
-  $('#user-modal').classList.add('visible');
-  setTimeout(() => $('#user-modal-username').focus(), 50);
-}
-
-function closeUserModal() {
-  $('#user-modal').classList.remove('visible');
-}
-
-async function saveUser() {
-  const id = $('#user-modal-id').value;
-  const username = $('#user-modal-username').value.trim();
-  const password = $('#user-modal-password').value;
-  const role = $('#user-modal-role').value;
-  if (!username) return;
+  if (!confirm(message)) return;
+  const button = $('#cleanup-confirm');
+  button.disabled = true;
   try {
-    const body = { username, role };
-    if (password) body.password = password;
-    if (id) {
-      await api('PUT', '/admin/users/' + id, body);
-    } else {
-      if (!password) return showToast('Password required');
-      await api('POST', '/admin/users', body);
-    }
-    closeUserModal();
-    loadAdminUsers();
-  } catch (e) {
-    showToast(e.message);
-  }
-}
-
-async function deleteUser(userId) {
-  if (!confirm('Delete this user?')) return;
-  try {
-    await api('DELETE', '/admin/users/' + userId);
-    loadAdminUsers();
-  } catch (e) {
-    showToast(e.message);
-  }
-}
-
-async function resetDatabase() {
-  if (!confirm(t.confirmResetDb)) return;
-  try {
-    await api('POST', '/admin/reset-database');
-    showToast(t.dbReset);
-  } catch (e) {
-    showToast(e.message);
-  }
-}
-
-$('#admin-btn').addEventListener('click', openAdminModal);
-$('#admin-close').addEventListener('click', closeAdminModal);
-$('#admin-modal').addEventListener('click', (e) => {
-  if (e.target === $('#admin-modal')) closeAdminModal();
-});
-document.querySelectorAll('.admin-tab').forEach(btn => {
-  btn.addEventListener('click', () => switchAdminTab(btn.dataset.tab));
-});
-$('#add-user-btn').addEventListener('click', () => openUserModal(null));
-$('#user-modal-cancel').addEventListener('click', closeUserModal);
-$('#user-modal').addEventListener('click', (e) => {
-  if (e.target === $('#user-modal')) closeUserModal();
-});
-$('#user-modal-save').addEventListener('click', saveUser);
-$('#user-modal-username').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') { e.preventDefault(); saveUser(); }
-  if (e.key === 'Escape') closeUserModal();
-});
-$('#reset-db-btn').addEventListener('click', resetDatabase);
-
-$('#backup-db-btn').addEventListener('click', () => {
-  const a = document.createElement('a');
-  a.href = '/api/admin/backup';
-  a.download = 'clipboard-backup.json';
-  a.click();
-});
-
-$('#clear-default-btn').addEventListener('click', async () => {
-  if (!confirm(t.clearDefaultBoardConfirm)) return;
-  try {
-    await api('POST', '/admin/clear-default-board');
-    showToast(t.defaultBoardCleared);
-    loadClips();
-  } catch (e) {
-    showToast(e.message);
+    const result = await api('POST', '/maintenance/cleanup', preview.request);
+    const summary = cleanupCounts(result, false);
+    $('#cleanup-result').textContent = `${t('cleanupDone', {
+      count: summary.count,
+      bytes: formatStorageSize(summary.bytes),
+    })}. ${t('cleanupBreakdown', summary)}`;
+    cleanupPreviewState = null;
+    button.hidden = true;
+    await loadStorageStatus();
+    scheduleClipsReconcile(0);
+  } catch (error) {
+    $('#cleanup-result').textContent = `${t('cleanupError')}: ${error.message}`;
+    button.disabled = false;
   }
 });
-
-// --- Login form ---
-
-$('#login-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  $('#login-error').classList.add('hidden');
-  const username = $('#login-username').value.trim();
-  const password = $('#login-password').value;
-  if (!username || !password) return;
-  try {
-    await login(username, password);
-  } catch {}
-});
-
-$('#logout-btn').addEventListener('click', logout);
-
-$('#theme-toggle').addEventListener('click', toggleTheme);
 
 // --- Init ---
 
+stripTokenFromUrl();
 initTheme();
+$('#theme-toggle').addEventListener('click', toggleTheme);
 updateStaticTexts();
+showSecureContextWarning();
+updateNotificationButton();
+renderConnectionStatus();
 
-async function init() {
-  const loggedIn = await checkSession();
-  if (loggedIn) {
-    showApp();
-  } else {
-    showLogin();
+[
+  $('#new-board-modal'),
+  $('#unlock-modal'),
+  $('#manage-board-modal'),
+  $('#clip-expiry-modal'),
+  $('#share-modal'),
+  $('#storage-modal'),
+  $('#board-password-modal'),
+  $('#admin-modal'),
+  $('#user-modal'),
+].forEach((dialog) => { if (dialog) prepareDialog(dialog); });
+$('#add-board-btn').addEventListener('click', openNewBoardModal);
+$('#manage-board-btn').addEventListener('click', (event) => {
+  const board = boards.find(item => item.id === currentBoardId);
+  if (board && board.id !== 'default') openManageBoardModal(board, event.currentTarget);
+});
+$('#header-menu-toggle').addEventListener('click', () => {
+  setHeaderToolsOpen($('#header-menu-toggle').getAttribute('aria-expanded') !== 'true');
+});
+$('#storage-btn').addEventListener('click', openStorageModal);
+$('#retry-btn').addEventListener('click', () => {
+  if (ws && ws.readyState !== WebSocket.CLOSED) ws.close();
+  ws = null;
+  setApiState('loading');
+  connectWS();
+  syncFromServer();
+});
+$('#notification-btn').addEventListener('click', async () => {
+  if (!('Notification' in window) || Notification.permission !== 'default') return;
+  try {
+    await Notification.requestPermission();
+  } catch {
+    // The browser may reject permission prompts without changing state.
+  }
+  updateNotificationButton();
+  setHeaderToolsOpen(false);
+});
+
+document.addEventListener('click', (event) => {
+  const target = event.target;
+  if (target instanceof Node
+    && !$('#header-tools').contains(target)
+    && !$('#header-menu-toggle').contains(target)) {
+    setHeaderToolsOpen(false);
+  }
+});
+
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || document.querySelector('dialog[open]')) return;
+  if ($('#header-menu-toggle').getAttribute('aria-expanded') === 'true') {
+    event.preventDefault();
+    setHeaderToolsOpen(false);
+    $('#header-menu-toggle').focus();
+  }
+});
+
+async function checkSession() {
+  try {
+    const data = await api('GET', '/auth/me');
+    if (data.user) {
+      currentUser = data.user;
+      return 'user';
+    }
+    return 'login';
+  } catch (error) {
+    const message = String(error.message || '');
+    if (message.includes('Unexpected request') || message.includes('404')) return 'open';
+    return 'login';
   }
 }
 
-init();
-
-if ('Notification' in window && Notification.permission === 'default') {
-  Notification.requestPermission();
+function applySessionUi() {
+  $('#storage-export').hidden = currentUser?.role !== 'admin';
+  $('#storage-backup-note').hidden = currentUser?.role !== 'admin';
+  const adminBtn = $('#admin-btn');
+  const logoutBtn = $('#logout-btn');
+  if (adminBtn) adminBtn.classList.toggle('hidden', currentUser?.role !== 'admin');
+  if (logoutBtn) logoutBtn.classList.toggle('hidden', !currentUser);
+  const addBoard = $('#add-board-btn');
+  if (addBoard) addBoard.hidden = Boolean(currentUser) && currentUser.role !== 'admin';
 }
+
+function showLogin() {
+  $('#login-screen')?.classList.remove('hidden');
+}
+
+function hideLogin() {
+  $('#login-screen')?.classList.add('hidden');
+}
+
+async function login(username, password) {
+  const data = await api('POST', '/auth/login', { username, password });
+  currentUser = data.user;
+  hideLogin();
+  applySessionUi();
+  connectWS();
+  await syncFromServer();
+}
+
+function logout() {
+  api('POST', '/auth/logout').catch(() => {});
+  currentUser = null;
+  if (ws) {
+    ws.close();
+    ws = null;
+  }
+  applySessionUi();
+  showLogin();
+}
+
+let boardPasswordBoardId = null;
+let pendingUnlock = null;
+
+function openBoardPasswordModal(boardId) {
+  pendingUnlock = null;
+  boardPasswordBoardId = boardId;
+  const dialog = $('#board-password-modal');
+  if (!dialog) return;
+  const board = boards.find(item => item.id === boardId);
+  $('#board-password-title').textContent = t('boardPassword');
+  $('#board-password-desc').textContent = t('boardPasswordPrompt');
+  $('#board-password-input').value = '';
+  $('#board-password-error')?.classList.add('hidden');
+  if (board) {
+    $('#board-password-desc').textContent = t('boardPasswordPrompt') + (board.name ? ` (${board.name})` : '');
+  }
+  openDialog(dialog, $('#board-password-input'));
+}
+
+$('#login-form')?.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const errorBox = $('#login-error');
+  errorBox?.classList.add('hidden');
+  try {
+    await login($('#login-username').value.trim(), $('#login-password').value);
+  } catch (error) {
+    if (errorBox) {
+      errorBox.textContent = error.message || t('invalidCredentials');
+      errorBox.classList.remove('hidden');
+    }
+  }
+});
+
+$('#logout-btn')?.addEventListener('click', logout);
+$('#admin-btn')?.addEventListener('click', () => {
+  if ($('#admin-modal')) openDialog($('#admin-modal'), $('#add-user-btn'));
+  loadAdminUsers();
+});
+$('#admin-close')?.addEventListener('click', () => closeDialog($('#admin-modal')));
+document.querySelectorAll('.admin-tab').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.admin-tab').forEach(item => item.classList.toggle('active', item === btn));
+    document.querySelectorAll('.admin-tab-content').forEach((content) => {
+      content.classList.toggle('active', content.id === `admin-${btn.dataset.tab}-tab`);
+    });
+  });
+});
+
+async function loadAdminUsers() {
+  try {
+    const users = await api('GET', '/admin/users');
+    const container = $('#users-list');
+    if (!container) return;
+    container.replaceChildren();
+    users.forEach((user) => {
+      const item = document.createElement('div');
+      item.className = 'user-item';
+      item.innerHTML = `<div class="user-info"><span class="username"></span><span class="role"></span></div>`;
+      item.querySelector('.username').textContent = user.username;
+      item.querySelector('.role').textContent = user.role;
+      const actions = document.createElement('div');
+      actions.className = 'user-actions';
+      if (user.id !== 'admin') {
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.textContent = 'Delete';
+        del.addEventListener('click', async () => {
+          if (!confirm('Delete this user?')) return;
+          await api('DELETE', '/admin/users/' + user.id);
+          loadAdminUsers();
+        });
+        actions.appendChild(del);
+      }
+      item.appendChild(actions);
+      container.appendChild(item);
+    });
+  } catch (error) {
+    showToast(error.message);
+  }
+}
+
+$('#add-user-btn')?.addEventListener('click', () => {
+  $('#user-modal-id').value = '';
+  $('#user-modal-username').value = '';
+  $('#user-modal-password').value = '';
+  $('#user-modal-role').value = 'user';
+  openDialog($('#user-modal'), $('#user-modal-username'));
+});
+$('#user-modal-cancel')?.addEventListener('click', () => closeDialog($('#user-modal')));
+$('#user-modal-save')?.addEventListener('click', async () => {
+  try {
+    const body = {
+      username: $('#user-modal-username').value.trim(),
+      role: $('#user-modal-role').value,
+    };
+    const password = $('#user-modal-password').value;
+    if (password) body.password = password;
+    await api('POST', '/admin/users', body);
+    closeDialog($('#user-modal'));
+    loadAdminUsers();
+  } catch (error) {
+    showToast(error.message);
+  }
+});
+$('#backup-db-btn')?.addEventListener('click', () => {
+  const link = document.createElement('a');
+  link.href = '/api/admin/backup';
+  link.download = 'clipboard-backup.json';
+  link.click();
+});
+$('#clear-default-btn')?.addEventListener('click', async () => {
+  if (!confirm('Clear the shared Clipboard tab?')) return;
+  await api('POST', '/admin/clear-default-board');
+  loadClips('default').catch(() => {});
+});
+$('#reset-db-btn')?.addEventListener('click', async () => {
+  if (!confirm('Reset all boards and files? Users are kept.')) return;
+  await api('POST', '/admin/reset-database');
+  await syncFromServer();
+});
+$('#board-password-input')?.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    $('#board-password-submit')?.click();
+  }
+});
+$('#board-password-cancel')?.addEventListener('click', () => closeDialog($('#board-password-modal')));
+$('#board-password-submit')?.addEventListener('click', async () => {
+  if (!boardPasswordBoardId) return;
+  const attempt = Symbol();
+  pendingUnlock = attempt;
+  try {
+    const board = await api('POST', '/boards/' + boardPasswordBoardId + '/unlock', {
+      password: $('#board-password-input').value,
+    });
+    if (pendingUnlock !== attempt || !$('#board-password-modal').open) return;
+    roomAccessVersion++;
+    const index = boards.findIndex(item => item.id === board.id);
+    if (index !== -1) boards[index] = board;
+    closeDialog($('#board-password-modal'));
+    selectBoard(board.id);
+  } catch (error) {
+    if (pendingUnlock !== attempt) return;
+    const box = $('#board-password-error');
+    if (box) {
+      box.textContent = error.message;
+      box.classList.remove('hidden');
+    }
+  }
+});
+
+checkSession().then((mode) => {
+  if (mode === 'login') {
+    showLogin();
+    return;
+  }
+  hideLogin();
+  applySessionUi();
+  connectWS();
+  syncFromServer();
+});
+
+window.addEventListener('offline', () => {
+  setWsState('offline');
+  renderConnectionStatus();
+  updateComposerState();
+});
+
+window.addEventListener('online', () => {
+  updateComposerState();
+  connectWS();
+  syncFromServer();
+});
 
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) {
     hiddenClipCount = 0;
     updateTitle();
+    syncAfterResume();
   }
 });
 
+window.addEventListener('focus', syncAfterResume);
+window.addEventListener('beforeunload', () => saveDraft(currentBoardId, $('#text-input').value));
+window.addEventListener('hashchange', () => {
+  focusedClipHash = '';
+  focusClipFromHash();
+});
+
+// Refresh time labels every 30s
 setInterval(() => {
   document.querySelectorAll('[data-ts]').forEach(el => {
     el.textContent = timeAgo(Number(el.dataset.ts));
   });
+  document.querySelectorAll('[data-expiry-ts]').forEach(el => {
+    const remaining = Number(el.dataset.expiryTs) - Date.now();
+    el.textContent = t('expiresIn', { time: remaining <= 0 ? t('justNow') : expiryLabel(remaining) });
+  });
 }, 30000);
 
+// Listen for OS theme changes
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
   if (themeMode === 'auto') applyTheme();
 });
 
+// --- Service Worker ---
+
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/sw.js');
+  navigator.serviceWorker.register('/sw.js').catch((error) => {
+    console.warn('Service worker registration failed:', error);
+  });
 }

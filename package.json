@@ -1,13 +1,45 @@
 {
   "name": "myclipboard",
-  "version": "1.0.0",
-  "description": "Shared clipboard for your home network",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Family shared clipboard: a public Clipboard tab plus password-protected private rooms",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/HoAnTrieu/clipboard-share.git"
+  },
+  "homepage": "https://github.com/HoAnTrieu/clipboard-share#readme",
+  "bugs": {
+    "url": "https://github.com/HoAnTrieu/clipboard-share/issues"
+  },
   "main": "server.js",
+  "engines": {
+    "node": ">=24 <27",
+    "npm": ">=11"
+  },
+  "packageManager": "npm@12.2.3",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node --test --test-timeout=15000",
+    "test:coverage": "node --test --experimental-test-coverage --test-timeout=15000 --test-coverage-include='lib/**/*.js' --test-coverage-include='public/highlight.js' --test-coverage-lines=90 --test-coverage-functions=90 --test-coverage-branches=80",
+    "lint": "eslint . --max-warnings=0",
+    "typecheck": "tsc --project jsconfig.json",
+    "check": "npm run lint && npm run typecheck && npm run test:coverage"
   },
   "dependencies": {
     "express": "^5.0.0",
+    "proxy-addr": "^2.0.7",
+    "qrcode-generator": "2.0.4",
     "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/jsdom": "30.0.0",
+    "@types/node": "26.6.7",
+    "@types/proxy-addr": "2.0.3",
+    "eslint": "10.15.0",
+    "globals": "17.14.0",
+    "jsdom": "31.0.1",
+    "typescript": "7.0.2"
   }
 }

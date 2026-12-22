@@ -1,9 +1,22 @@
 services:
   myclipboard:
-    image: hoantrieu/clipboard-share:latest
     build: .
+    init: true
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m,mode=1777
+    pids_limit: 100
+    stop_grace_period: 10s
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
+    environment:
+      PORT: "3000"
+      DATA_DIR: /app/data
+      MAX_CLIP_BINARY_BYTES: "1073741824"
     volumes:
       - ./data:/app/data
     restart: unless-stopped
