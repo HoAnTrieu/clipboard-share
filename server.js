@@ -222,10 +222,10 @@ function safeRequestUrl(req) {
   }
 }
 
-function safeHostHeader(value) {
+function safeHostHeader(value, protocol = 'http') {
   if (typeof value !== 'string' || !value || value.length > 255 || /[\0-\x20\x7f]/.test(value)) return null;
   try {
-    const parsed = new URL(`http://${value}`);
+    const parsed = new URL(`${protocol}://${value}`);
     if (parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash) return null;
     return parsed.host;
   } catch {
@@ -238,8 +238,11 @@ function publicRequestOrigin(req) {
     return CONFIGURED_PUBLIC_ORIGINS.values().next().value;
   }
 
-  const host = safeHostHeader(req.headers.host);
-  const protocol = String(req.protocol || '').toLowerCase();
+  // QR image GETs may omit Origin. Only upgrade the link scheme; never
+  // choose a destination from X-Forwarded-Host or downgrade a TLS link.
+  const protocol = forwardedHttps(req)
+    ? 'https' : String(req.protocol || '').toLowerCase();
+  const host = safeHostHeader(req.headers.host, protocol);
   if (!host || !['http', 'https'].includes(protocol)) {
     throw httpError(400, 'Invalid request origin', 'INVALID_REQUEST_ORIGIN');
   }
@@ -593,8 +596,14 @@ function boolEnv(value, fallback) {
   return fallback;
 }
 
+// Only upgrade the scheme. Never derive the allowed host, client IP or
+// general proxy trust from forwarded headers. A login can have Origin: null.
+function forwardedHttps(req) {
+  return req.headers['x-forwarded-proto']?.toLowerCase() === 'https';
+}
+
 function shouldUseSecureCookie(req) {
-  return boolEnv(AUTH_COOKIE_SECURE, !!req.secure);
+  return boolEnv(AUTH_COOKIE_SECURE, !!req.secure || forwardedHttps(req));
 }
 
 function authCookieHeader(req) {
@@ -2364,13 +2373,12 @@ function websocketOriginAllowed(req) {
 
   if (CONFIGURED_PUBLIC_ORIGINS.size) return CONFIGURED_PUBLIC_ORIGINS.has(origin);
 
-  const host = safeHostHeader(req.headers.host);
-  if (!host) return false;
   const forwardedProto = TRUST_PROXY !== false && typeof req.headers['x-forwarded-proto'] === 'string'
     ? req.headers['x-forwarded-proto'].split(',')[0].trim().toLowerCase()
     : '';
-  const protocol = forwardedProto === 'https' || req.socket.encrypted ? 'https' : 'http';
-  return origin === `${protocol}://${host}`;
+  const protocol = forwardedHttps(req) || forwardedProto === 'https' || req.socket.encrypted ? 'https' : 'http';
+  const host = safeHostHeader(req.headers.host, protocol);
+  return !!host && origin === `${protocol}://${host}`;
 }
 
 server.on('upgrade', (req, socket, head) => {

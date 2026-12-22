@@ -45,6 +45,8 @@ const i18n = {
     file: 'Plik',
     attachFile: 'Za\u0142\u0105cz plik',
     uploading: 'Przesy\u0142anie...',
+    confirmingUpload: 'Oczekiwanie na potwierdzenie serwera…',
+    unconfirmedUpload: 'Brak potwierdzenia. Sprawdź pokój przed ponownym wysłaniem.',
     uploadFailed: 'Przesy\u0142anie nie powiod\u0142o si\u0119',
     retry: 'Pon\u00f3w',
     payloadTooLarge: 'Plik jest za du\u017cy',
@@ -222,6 +224,8 @@ const i18n = {
     file: 'File',
     attachFile: 'Attach file',
     uploading: 'Uploading...',
+    confirmingUpload: 'Waiting for server confirmation…',
+    unconfirmedUpload: 'No confirmation. Check the room before retrying.',
     uploadFailed: 'Upload failed',
     retry: 'Retry',
     payloadTooLarge: 'File is too large',
@@ -857,6 +861,8 @@ async function api(method, path, body, signal) {
 
 function uploadRequest(task, onProgress) {
   let xhr;
+  let idleTimer;
+  const user = currentUser;
   const promise = new Promise((resolve, reject) => {
     xhr = new XMLHttpRequest();
     xhr.open('POST', '/api/boards/' + encodeURIComponent(task.boardId) + '/uploads');
@@ -866,10 +872,27 @@ function uploadRequest(task, onProgress) {
     if (task.originalName) {
       xhr.setRequestHeader('X-Original-Name', encodeURIComponent(task.originalName));
     }
+    // Bound inactivity, not total transfer time. A lost response may follow
+    // a successful write, so never replay the POST automatically.
+    const watchIdle = () => {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        reject(new Error(t('unconfirmedUpload')));
+        xhr.abort();
+      }, 120000);
+    };
     xhr.upload.onprogress = (event) => {
+      watchIdle();
       if (event.lengthComputable && onProgress) onProgress(event.loaded / event.total);
     };
+    xhr.upload.onload = () => {
+      watchIdle();
+      onProgress(1);
+    };
     xhr.onload = () => {
+      if (user !== currentUser || !uploadTasks.has(task.id)) {
+        return reject(Object.assign(new Error('Session changed'), { aborted: true }));
+      }
       const contentType = xhr.getResponseHeader('content-type') || '';
       let parsed = null;
       if (contentType.includes('application/json') && xhr.responseText) {
@@ -880,17 +903,26 @@ function uploadRequest(task, onProgress) {
         }
       }
       if (xhr.status >= 200 && xhr.status < 300) {
+        const media = task.type === 'image' ? parsed?.imageUrl : parsed?.fileUrl;
+        const prefix = task.type === 'image' ? '/api/images/' : '/api/files/';
+        if (typeof parsed?.id !== 'string' || !parsed.id || parsed.type !== task.type
+          || !Number.isFinite(new Date(parsed.createdAt).getTime()) || !Number.isSafeInteger(parsed.createdAt)
+          || typeof media !== 'string' || !media.startsWith(prefix) || media.length === prefix.length) {
+          return reject(new Error(t('unconfirmedUpload')));
+        }
         resolve(parsed);
         return;
       }
+      if ([502, 503, 504].includes(xhr.status)) return reject(new Error(t('unconfirmedUpload')));
       const message = parsed?.error || parsed?.message || xhr.responseText.trim();
       if (xhr.status === 401) handleAuthenticationExpired();
       reject(new Error(normalizeApiErrorMessage(xhr.status, xhr.statusText, message)));
     };
-    xhr.onerror = () => reject(new Error(lang === 'pl' ? 'Błąd sieci' : 'Network error'));
+    xhr.onerror = () => reject(new Error(t('unconfirmedUpload')));
     xhr.onabort = () => reject(Object.assign(new Error(lang === 'pl' ? 'Anulowano' : 'Cancelled'), { aborted: true }));
+    watchIdle();
     xhr.send(task.blob);
-  });
+  }).finally(() => clearTimeout(idleTimer));
   return { promise, abort: () => xhr?.abort() };
 }
 
@@ -1171,7 +1203,7 @@ function createUploadElement(task) {
   body.className = 'clip-content uploading-label';
   body.textContent = task.status === 'error'
     ? `${t('uploadFailed')}: ${task.error || ''}`
-    : `${t('uploading')} ${task.progress}%`;
+    : task.progress === 100 ? t('confirmingUpload') : `${t('uploading')} ${task.progress}%`;
   el.appendChild(body);
   const progress = document.createElement('div');
   progress.className = 'upload-progress';
@@ -1222,7 +1254,7 @@ async function startUpload(task) {
   task.progress = 0;
   renderUploads();
   const request = uploadRequest(task, (progress) => {
-    task.progress = Math.max(0, Math.min(100, Math.round(progress * 100)));
+    task.progress = Math.max(0, Math.min(100, Math.floor(progress * 100)));
     if (task.boardId === currentBoardId) renderUploads();
   });
   task.request = request;
@@ -1481,7 +1513,7 @@ async function pollChanges(state) {
   try {
     const data = await api('GET', '/sync', undefined, state.controller.signal);
     if (state !== fallback) return;
-    if (data.userId !== currentUser?.id) return handleAuthenticationExpired();
+    if (data.userId !== (currentUser?.id ?? null)) return handleAuthenticationExpired();
     state.error = false;
     if (state.revision !== data.revision || connectionState.api === 'error') {
       await syncFromServer();

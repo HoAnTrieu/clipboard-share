@@ -239,13 +239,14 @@ function chunkedUpload(app, chunks, headers = {}) {
 
 /**
  * @param {{ port: number }} app
- * @param {{ authorization?: string, host?: string, origin?: string, pathname?: string }} options
+ * @param {{ authorization?: string, host?: string, origin?: string, pathname?: string, proto?: string }} options
  */
 function rawWebSocketUpgrade(app, {
   authorization,
   host = `127.0.0.1:${app.port}`,
   origin,
   pathname = '/ws',
+  proto,
 } = {}) {
   return new Promise((resolve, reject) => {
     const socket = net.createConnection({ host: '127.0.0.1', port: app.port });
@@ -280,6 +281,7 @@ function rawWebSocketUpgrade(app, {
         `Sec-WebSocket-Key: ${Buffer.alloc(16, 7).toString('base64')}`,
       ];
       if (origin !== undefined) headers.push(`Origin: ${origin}`);
+      if (proto) headers.push(`X-Forwarded-Proto: ${proto}`);
       if (authorization) headers.push(`Authorization: ${authorization}`);
       socket.write(`${headers.join('\r\n')}\r\n\r\n`);
     });
@@ -556,6 +558,33 @@ test('an aborted streaming request releases its reservation and removes the part
   assert.equal(status.status, 200);
   assert.equal(status.body.storage.activeUploadBytes, 0);
   assert.equal((await request(app, '/livez')).status, 200, `server exited after abort\n${app.logs()}`);
+});
+
+test('HTTPS proxy preserves the browser host and port without global trust', async (t) => {
+  const app = await startApp(t);
+  const host = 'clips.example:8443';
+  const origin = `https://${host}`;
+  const upgrade = (target, from = origin, proto = 'https') =>
+    rawWebSocketUpgrade(target, { host, origin: from, proto });
+  assert.equal((await upgrade(app)).status, 101);
+  assert.equal((await upgrade(app, `http://${host}`)).status, 403);
+  assert.equal((await upgrade(app, 'https://clips.example')).status, 403);
+  assert.equal((await upgrade(app, 'https://other.example:8443')).status, 403);
+  assert.equal((await upgrade(app, origin, 'https, http')).status, 403);
+  assert.equal((await rawWebSocketUpgrade(app, {
+    host: 'clips.example:80', origin: 'https://clips.example', proto: 'https',
+  })).status, 403);
+  const restricted = await startApp(t, { PUBLIC_ORIGIN: 'https://other.example' });
+  assert.equal((await upgrade(restricted)).status, 403);
+});
+
+test('auto cookies use Secure for same-host HTTPS proxy login and support LAN HTTP', async (t) => {
+  const app = await startApp(t, { AUTH_DISABLED: 'false', DEFAULT_ADMIN_PASSWORD: 'test-secret' });
+  const login = async headers => (await jsonRequest(app, '/api/auth/login', 'POST',
+    { username: 'admin', password: 'test-secret' }, headers)).headers.get('set-cookie') || '';
+  assert.match(await login({ Origin: `https://127.0.0.1:${app.port}`, 'X-Forwarded-Proto': 'https' }), /; Secure/);
+  assert.ok((await login({ Origin: 'null', 'X-Forwarded-Proto': 'https' })).includes('; Secure'));
+  assert.doesNotMatch(await login({ Origin: app.url }), /; Secure/);
 });
 
 test('WebSocket upgrade validates path, Host, Origin, and authentication without crashing', async (t) => {
@@ -1093,6 +1122,13 @@ test('QR sharing rejects missing, invalid, unknown, and nonexistent targets', as
     qrSvg(`${app.url}/?lang=en#clip=default:${clip.body.id}`),
   );
   assert.doesNotMatch(fallback.body, /qr-validation-secret/);
+  const proxy = await rawHttpGet(app, `/api/share/qr?boardId=default&clipId=${clip.body.id}`, {
+    ...authorization, Host: 'clips.example:8443', 'X-Forwarded-Proto': 'https',
+    'X-Forwarded-Host': 'ignored.example',
+  });
+  assert.equal(proxy.status, 200);
+  assert.ok(proxy.body === qrSvg(`https://clips.example:8443/#clip=default:${clip.body.id}`),
+    'QR should encode the original HTTPS host and port without an Origin header');
 });
 
 test('QR sharing enforces an ambiguous public-origin allowlist against the request origin', async (t) => {
