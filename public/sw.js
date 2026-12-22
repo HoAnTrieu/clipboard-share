@@ -1,4 +1,4 @@
-const CACHE_NAME = 'myclipboard-v8';
+const CACHE_NAME = 'myclipboard-v9';
 const SHELL_ASSETS = [
   '/',
   '/highlight.js',

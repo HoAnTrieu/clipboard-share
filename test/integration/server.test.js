@@ -1225,6 +1225,28 @@ test('family administration permissions and session revocation', async (t) => {
   });
 });
 
+test('HTTP sync revisions change only for visible events', async (t) => {
+  const app = await startApp(t, { AUTH_DISABLED: 'false', DEFAULT_ADMIN_PASSWORD: 'admin-secret' });
+  const login = async () => ({ Cookie: cookieHeader(await jsonRequest(app, '/api/auth/login', 'POST',
+    { username: 'admin', password: 'admin-secret' })) });
+  const owner = await login();
+  const guest = await login();
+  const revision = async headers => {
+    const result = await request(app, '/api/sync', { headers });
+    assert.equal(result.status, 200);
+    return result.body.revision;
+  };
+  assert.equal((await request(app, '/api/sync')).status, 401);
+  const before = await revision(guest);
+  const room = await jsonRequest(app, '/api/boards', 'POST', { name: 'Private', password: 'secret' }, owner);
+  const locked = await revision(guest);
+  assert.notEqual(locked, before);
+  const unlocked = await revision(owner);
+  await jsonRequest(app, `/api/boards/${room.body.id}/clips`, 'POST', { type: 'text', content: 'secret' }, owner);
+  assert.equal(await revision(guest), locked);
+  assert.notEqual(await revision(owner), unlocked);
+});
+
 test('family rooms stay private until this session unlocks them', async (t) => {
   const app = await startApp(t, {
     AUTH_DISABLED: 'false',

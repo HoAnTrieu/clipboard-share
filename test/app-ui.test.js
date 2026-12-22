@@ -249,6 +249,7 @@ test('an expired session discovered after a realtime disconnect returns to login
   const app = await bootApp({
     url: 'https://clipboard.test/',
     handleRequest: async ({ url }) => {
+      if (url.pathname === '/api/sync' && !authenticated) return jsonResponse({ code: 'UNAUTHORIZED' }, 401);
       if (url.pathname === '/api/auth/me') {
         return jsonResponse({ user: authenticated
           ? { id: 'admin', username: 'admin', role: 'admin' }
@@ -268,15 +269,68 @@ test('an expired session discovered after a realtime disconnect returns to login
   assert.equal(app.document.querySelector('#logout-btn').classList.contains('hidden'), true);
 });
 
-test('a healthy session reconnects its WebSocket after a transient server disconnect', async (t) => {
+test('a temporary HTTP outage during reconnect keeps the session and retries', async (t) => {
+  let down = false;
   const app = await bootApp({
-    url: 'https://clipboard.test/',
-    handleRequest: async ({ url }) => url.pathname === '/api/auth/me'
-      ? jsonResponse({ user: { id: 'admin', username: 'admin', role: 'admin' } }) : null,
+    handleRequest: ({ url }) => {
+      if (down) return jsonResponse({ error: 'Unavailable' }, 503);
+      if (url.pathname === '/api/auth/me') return jsonResponse({ user: { id: 'member', role: 'user' } });
+    },
+  });
+  t.after(app.close);
+  down = true;
+  app.closeSocket();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(app.document.getElementById('login-screen').classList.contains('hidden'));
+  await waitFor(() => app.socketCount() > 1, 'retry after outage', 4000);
+});
+
+test('incorrect room password does not end the account session', async (t) => {
+  const app = await bootApp({
+    boards: [{ id: 'default', name: 'Clipboard' }, { id: 'family', name: 'Family', hasPassword: true }],
+    handleRequest: ({ url }) => {
+      if (url.pathname === '/api/auth/me') return jsonResponse({ user: { id: 'member', role: 'user' } });
+      if (url.pathname.endsWith('/unlock')) return jsonResponse({ code: 'INVALID_BOARD_PASSWORD', error: 'Wrong' }, 401);
+    },
+  });
+  t.after(app.close);
+  app.document.getElementById('board-tab-family').click();
+  app.document.getElementById('board-password-submit').click();
+  await waitFor(() => app.document.getElementById('board-password-error').textContent === 'Wrong');
+  assert.ok(app.document.getElementById('login-screen').classList.contains('hidden'));
+});
+
+test('HTTP fallback shows remote clips while WebSocket handshakes fail', async (t) => {
+  const clips = [];
+  let revision = 'one';
+  const app = await bootApp({
+    clips,
+    handleRequest: ({ url }) => {
+      if (url.pathname === '/api/auth/me') return jsonResponse({ user: { id: 'member', role: 'user' } });
+      if (url.pathname === '/api/sync') return jsonResponse({ userId: 'member', revision });
+    },
   });
   t.after(app.close);
   app.closeSocket();
-  await waitFor(() => app.socketCount() > 1, 'realtime reconnect');
+  await waitFor(() => app.calls.filter(call => call.url.pathname.endsWith('/clips')).length === 2);
+  clips.push({ id: 'other', type: 'text', content: 'remote message', createdAt: Date.now() });
+  revision = 'two';
+  await waitFor(() => app.document.getElementById('clips').textContent.includes('remote message'),
+    'clip from HTTP fallback', 6500);
+});
+
+test('a healthy session reconnects its WebSocket after a transient server disconnect', async (t) => {
+  const app = await bootApp({
+    url: 'https://clipboard.test/',
+    handleRequest: ({ url }) => {
+      if (url.pathname === '/api/auth/me') return jsonResponse({ user: { id: 'admin', role: 'admin' } });
+      if (url.pathname === '/api/sync') return jsonResponse({ userId: 'admin', revision: 'one' });
+    },
+  });
+  t.after(app.close);
+  app.closeSocket();
+  await waitFor(() => app.socketCount() > 1, 'realtime reconnect', 4000);
+  assert.equal(app.document.getElementById('status-text').textContent, 'Syncing via HTTP');
 });
 
 test('an upload 401 returns the user to login instead of leaving a failed upload card active', async (t) => {

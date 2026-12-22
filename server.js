@@ -1513,6 +1513,18 @@ app.post('/api/admin/clear-default-board', requireAdmin, async (req, res) => {
 });
 
 // Boards
+// A disconnected client only needs to reload when something it can see changes.
+let boardsRevision = crypto.randomUUID();
+const clipRevisions = new Map();
+app.get('/api/sync', (req, res) => {
+  const visible = store.boards.filter(board => canAccessBoard(board, req.session, boardAccessOptions()));
+  const revision = crypto.createHash('sha256').update(JSON.stringify([
+    boardsRevision, ...visible.map(board => [board.id, clipRevisions.get(board.id)]),
+  ])).digest('hex');
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ revision, userId: req.user?.id ?? null });
+});
+
 app.get('/api/boards', (req, res) => {
   res.json(store.boards.map(board => serializeBoard(board, req.session)));
 });
@@ -2326,6 +2338,7 @@ const wss = new WebSocketServer({
 });
 
 function rejectUpgrade(socket, status, reason, extraHeaders = '') {
+  if (LOG_REQUESTS) console.warn(JSON.stringify({ event: 'websocket_upgrade_rejected', status, reason }));
   if (!socket.writable) return socket.destroy();
   socket.end(
     `HTTP/1.1 ${status} ${reason}\r\n`
@@ -2433,6 +2446,13 @@ function broadcastVisibleTo(data, session) {
 }
 
 function broadcast(data, retainedSession = null) {
+  if (data.type.startsWith('clip-')) {
+    clipRevisions.set(data.boardId, crypto.randomUUID());
+  } else {
+    boardsRevision = crypto.randomUUID();
+    if (data.type === 'board-deleted') clipRevisions.delete(data.boardId);
+    if (data.type === 'db-reset') clipRevisions.clear();
+  }
   const now = Date.now();
   const msg = JSON.stringify(data);
   // Only the session that rotated the password retained its room access.

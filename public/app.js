@@ -90,7 +90,7 @@ const i18n = {
     loadingClips: 'Ładowanie wpisów…',
     offline: 'Brak połączenia z siecią',
     syncError: 'Błąd synchronizacji',
-    realtimeReconnecting: 'Dane dostępne · łączenie realtime…',
+    httpSync: 'Synchronizacja przez HTTP',
     secureWarning: 'Połączenie nie jest szyfrowane. Kopiowanie, powiadomienia i instalacja aplikacji mogą być niedostępne. Otwórz MyClipboard przez HTTPS.',
     notificationsEnable: 'Włącz powiadomienia',
     notificationsOn: 'Powiadomienia włączone',
@@ -267,7 +267,7 @@ const i18n = {
     loadingClips: 'Loading clips…',
     offline: 'No network connection',
     syncError: 'Sync failed',
-    realtimeReconnecting: 'Data available · reconnecting realtime…',
+    httpSync: 'Syncing via HTTP',
     secureWarning: 'This connection is not encrypted. Copying, notifications, and app installation may be unavailable. Open MyClipboard over HTTPS.',
     notificationsEnable: 'Enable notifications',
     notificationsOn: 'Notifications enabled',
@@ -517,7 +517,11 @@ function mergeBoardFromEvent(existing, incoming, { unlocksRevoked = false } = {}
 let currentBoardId = 'default';
 let clips = [];
 let ws;
-let wsOpenedOnce = false;
+let sessionActive = false;
+let fallback = null;
+let handshakeTimer;
+let stableTimer;
+let retryDelay = 2000;
 let syncPromise = null;
 let syncQueued = false;
 let lastSyncAt = 0;
@@ -633,6 +637,7 @@ function selectBoard(boardId, { clearHash = true, scrollToTop = true } = {}) {
 }
 
 function renderConnectionStatus() {
+  if (!sessionActive) return clearConnectionStatus();
   const status = $('#status');
   const text = $('#status-text');
   const retry = $('#retry-btn');
@@ -649,9 +654,12 @@ function renderConnectionStatus() {
   } else if (connectionState.api === 'error') {
     mode = 'error';
     label = connectionState.message || t('syncError');
+  } else if (fallback?.error) {
+    mode = 'error';
+    label = t('syncError');
   } else if (connectionState.ws !== 'online') {
     mode = 'connecting';
-    label = t('realtimeReconnecting');
+    label = fallback?.revision ? t('httpSync') : t('reconnecting');
   }
 
   status.className = `connection-status ${mode}`;
@@ -686,18 +694,26 @@ function clearConnectionStatus() {
 }
 
 function handleAuthenticationExpired() {
+  sessionActive = false;
   currentUser = null;
-  clearTimeout(wsReconnectTimer);
+  stopRealtime();
+  roomAccessVersion++;
+  loadClipsRequestId++;
+  pendingUnlock = null;
+  clearTimeout(wsReconcileTimer);
+  for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+  boards = [];
+  clips = [];
+  currentBoardId = 'default';
+  loadedClipsQueryKey = null;
+  $('#clips').replaceChildren();
+  $('#tabs').replaceChildren();
+  $('#text-input').value = '';
+  $('#login-password').value = '';
   for (const task of uploadTasks.values()) task.request?.abort();
   uploadTasks.clear();
   renderUploads();
-  if (ws) {
-    ws.onclose = null;
-    ws.close();
-    ws = null;
-  }
   setWsState('offline');
-  clearConnectionStatus();
   applySessionUi();
   showLogin();
 }
@@ -808,8 +824,9 @@ function isBoardPasswordRequired(error) {
   return error?.code === 'BOARD_PASSWORD_REQUIRED' || error?.status === 403;
 }
 
-async function api(method, path, body) {
-  const opts = { method, headers: {}, credentials: 'include' };
+async function api(method, path, body, signal) {
+  const user = currentUser;
+  const opts = { method, headers: {}, credentials: 'include', signal };
   if (body !== undefined) {
     opts.headers['Content-Type'] = 'application/json';
     opts.body = JSON.stringify(body);
@@ -831,7 +848,8 @@ async function api(method, path, body) {
       // Keep the HTTP status fallback when an error response cannot be parsed.
     }
     const error = apiError(res.status, res.statusText, message, code);
-    if (res.status === 401) handleAuthenticationExpired();
+    if (res.status === 401 && user === currentUser && !signal?.aborted
+      && code !== 'INVALID_BOARD_PASSWORD' && code !== 'INVALID_CREDENTIALS') handleAuthenticationExpired();
     throw error;
   }
   return res.json();
@@ -1060,6 +1078,7 @@ function renderSyncError(message) {
 }
 
 async function syncFromServer() {
+  if (!sessionActive) return;
   if (syncPromise) {
     syncQueued = true;
     return syncPromise;
@@ -1071,7 +1090,7 @@ async function syncFromServer() {
       syncQueued = false;
       if (await loadBoards()) await loadClips();
       lastSyncAt = Date.now();
-    } while (syncQueued);
+    } while (syncQueued && sessionActive);
     setApiState('online');
   })()
     .catch((error) => {
@@ -1225,7 +1244,7 @@ async function startUpload(task) {
 }
 
 function uploadBlob(blob, type, originalName, boardId = currentBoardId) {
-  if (!blob || !boardId) return;
+  if (!sessionActive || !blob || !boardId) return;
   if (!navigator.onLine) {
     showToast(t('offline'));
     return;
@@ -1440,20 +1459,88 @@ function renderLinkPreviews(content, text) {
 
 // --- WebSocket ---
 
+function stopFallback() {
+  clearTimeout(fallback?.timer);
+  fallback?.controller.abort();
+  fallback = null;
+}
+
+function stopRealtime() {
+  clearTimeout(wsReconnectTimer);
+  clearTimeout(handshakeTimer);
+  clearTimeout(stableTimer);
+  stopFallback();
+  retryDelay = 2000;
+  const previous = ws;
+  ws = null;
+  previous?.close();
+}
+
+async function pollChanges(state) {
+  const timeout = setTimeout(() => state.controller.abort(), 8000);
+  try {
+    const data = await api('GET', '/sync', undefined, state.controller.signal);
+    if (state !== fallback) return;
+    if (data.userId !== currentUser?.id) return handleAuthenticationExpired();
+    state.error = false;
+    if (state.revision !== data.revision || connectionState.api === 'error') {
+      await syncFromServer();
+      if (connectionState.api === 'online') state.revision = data.revision;
+    }
+  } catch {
+    state.error = true;
+  } finally {
+    clearTimeout(timeout);
+    if (state === fallback) {
+      renderConnectionStatus();
+      state.controller = new AbortController();
+      state.timer = setTimeout(() => pollChanges(state), 4000);
+    }
+  }
+}
+
+function retryRealtime() {
+  if (!sessionActive || !navigator.onLine) return;
+  if (!fallback) {
+    fallback = { controller: new AbortController() };
+    pollChanges(fallback);
+  }
+  clearTimeout(wsReconnectTimer);
+  wsReconnectTimer = setTimeout(connectWS, retryDelay);
+  retryDelay = Math.min(30000, retryDelay * 2);
+}
+
 function connectWS() {
+  if (!sessionActive || !navigator.onLine) return;
   if (ws && (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN)) return;
   clearTimeout(wsReconnectTimer);
   setWsState('connecting');
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  ws = new WebSocket(proto + '//' + location.host + '/ws');
+  try {
+    ws = new WebSocket(proto + '//' + location.host + '/ws');
+  } catch {
+    retryRealtime();
+    return;
+  }
+  const socket = ws;
+  handshakeTimer = setTimeout(() => {
+    if (ws !== socket) return;
+    ws = null;
+    socket.close();
+    retryRealtime();
+  }, 8000);
 
   ws.onopen = () => {
+    if (ws !== socket) return;
+    clearTimeout(handshakeTimer);
+    stableTimer = setTimeout(() => { retryDelay = 2000; }, 10000);
+    stopFallback();
     setWsState('online');
-    if (wsOpenedOnce || !lastSyncAt) syncFromServer();
-    wsOpenedOnce = true;
+    syncFromServer();
   };
 
   ws.onmessage = (e) => {
+    if (ws !== socket) return;
     let msg;
     try { msg = JSON.parse(e.data); } catch { return; }
     switch (msg.type) {
@@ -1550,27 +1637,15 @@ function connectWS() {
   };
 
   ws.onclose = () => {
+    if (ws !== socket) return;
+    ws = null;
+    clearTimeout(handshakeTimer);
+    clearTimeout(stableTimer);
     setWsState('offline');
-    if (!navigator.onLine) return;
-    checkSession().then((mode) => {
-      if (ws && ws.readyState !== WebSocket.CLOSED) return;
-      if (mode === 'login') {
-        currentUser = null;
-        ws = null;
-        setWsState('offline');
-        clearConnectionStatus();
-        applySessionUi();
-        showLogin();
-        return;
-      }
-      if (!ws || ws.readyState === WebSocket.CLOSED) {
-        ws = null;
-        wsReconnectTimer = setTimeout(connectWS, 2000);
-      }
-    });
+    retryRealtime();
   };
 
-  ws.onerror = () => ws.close();
+  ws.onerror = () => socket.close();
 }
 
 // --- Rendering ---
@@ -3251,8 +3326,7 @@ $('#header-menu-toggle').addEventListener('click', () => {
 });
 $('#storage-btn').addEventListener('click', openStorageModal);
 $('#retry-btn').addEventListener('click', () => {
-  if (ws && ws.readyState !== WebSocket.CLOSED) ws.close();
-  ws = null;
+  stopRealtime();
   setApiState('loading');
   connectWS();
   syncFromServer();
@@ -3317,6 +3391,7 @@ function showLogin() {
 }
 
 function hideLogin() {
+  sessionActive = true;
   $('#login-screen')?.classList.add('hidden');
 }
 
@@ -3331,13 +3406,7 @@ async function login(username, password) {
 
 function logout() {
   api('POST', '/auth/logout').catch(() => {});
-  currentUser = null;
-  if (ws) {
-    ws.close();
-    ws = null;
-  }
-  applySessionUi();
-  showLogin();
+  handleAuthenticationExpired();
 }
 
 let boardPasswordBoardId = null;
@@ -3493,15 +3562,6 @@ $('#board-password-submit')?.addEventListener('click', async () => {
 
 checkSession().then((mode) => {
   if (mode === 'login') {
-    currentUser = null;
-    if (ws) {
-      ws.onclose = null;
-      ws.close();
-      ws = null;
-    }
-    setWsState('offline');
-    clearConnectionStatus();
-    applySessionUi();
     showLogin();
     return;
   }
@@ -3512,6 +3572,7 @@ checkSession().then((mode) => {
 });
 
 window.addEventListener('offline', () => {
+  stopRealtime();
   setWsState('offline');
   renderConnectionStatus();
   updateComposerState();

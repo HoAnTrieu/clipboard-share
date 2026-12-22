@@ -15,7 +15,7 @@ docker run -d --name myclipboard --restart unless-stopped \
   --init --read-only --cap-drop ALL --security-opt no-new-privileges \
   --pids-limit 100 --tmpfs /tmp:rw,noexec,nosuid,size=16m,mode=1777 \
   -p 127.0.0.1:3000:3000 -v myclipboard-data:/app/data \
-  hoantrieu/clipboard-share:2.0.0
+  hoantrieu/clipboard-share:2.0.2
 docker logs myclipboard
 ```
 
@@ -23,7 +23,7 @@ docker logs myclipboard
 2. Open **⚙ → Add user** to give each person a separate login.
 3. Paste text or an image, drag in a file, or choose **Attach file**. Press **Ctrl+Enter** or **⌘+Enter** to send text.
 
-The `latest` tag follows the newest published image. Pin `2.0.0` for repeatable deployments. For a source build, clone this repository and run `docker compose up -d --build` with a writable `./data` directory owned by UID 1000.
+The `latest` tag follows the newest published image. Pin `2.0.2` for repeatable deployments. For a source build, clone this repository and run `docker compose up -d --build` with a writable `./data` directory owned by UID 1000.
 
 ## Shared tab or private room?
 
@@ -76,12 +76,18 @@ One process owns the data directory. Do not run multiple instances against the s
 
 **Backup:** Stop the container and copy the **whole** data volume to protected storage. Both JSON downloads (`/api/admin/backup` and `/api/export`) include private text and user metadata, but omit password hashes, salts and uploaded file contents. Neither is a restorable backup.
 
+## Realtime troubleshooting
+
+**Syncing via HTTP** means the browser checks for changes every four seconds while WebSocket reconnects. Uploads use HTTP independently. To restore instant updates, forward WebSocket upgrades at `/ws`, preserve the public Host (including any nonstandard port), and set `PUBLIC_ORIGIN` to the exact browser origin, for example `https://clips.example.org`. Check container logs for `websocket_upgrade_rejected`: 403 indicates an origin mismatch, 401 indicates missing or expired authentication. A proxy can also reject upgrades before they reach the app.
+
+**Upgrading from 2.0.x:** Stop the app, back up the existing data directory, then replace the image while retaining the same `/app/data` mount. Reload open tabs and sign in again.
+
 ## Upgrade from 1.x
 
 1. Record the current image ID and volume mapping. Stop the old container, back up the entire data directory, and keep the previous image for rollback.
 2. Check for non-default tabs that have no password. **A legacy tab without a password cannot be opened in 2.0 until an admin sets one.** The shared Clipboard stays accessible.
 3. Reuse your existing `/app/data` mount. The new image runs as UID 1000, not root. Check write access on the directory and its contents before starting.
-4. Start `hoantrieu/clipboard-share:2.0.0`. Sign in again, unlock a room and verify an existing file. If switching to the repository's Compose file, check the new loopback binding before relying on LAN access.
+4. Start `hoantrieu/clipboard-share:2.0.2`. Sign in again, unlock a room and verify an existing file. If switching to the repository's Compose file, check the new loopback binding before relying on LAN access.
 
 For a passwordless legacy tab, use an authenticated admin session to get its ID from `GET /api/boards`, then send `PUT /api/boards/<id>` with a JSON body containing `password` (at least four characters). Use HTTPS or localhost. This sets a password without moving or deleting the clips.
 
