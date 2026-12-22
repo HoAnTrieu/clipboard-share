@@ -1,149 +1,102 @@
 # MyClipboard
 
-A remix of [Wklejka](https://github.com/krbob/wklejka) by [krbob](https://github.com/krbob) — a lightweight, browser-based shared clipboard with added authentication and admin management.
+[Docker Hub](https://hub.docker.com/r/hoantrieu/clipboard-share) · [Releases](https://github.com/HoAnTrieu/clipboard-share/releases) · [Upgrade from 1.x](#upgrade-from-1x) · [MIT license](LICENSE)
 
-> **Original project**: [krbob/wklejka](https://github.com/krbob/wklejka) — lightweight, browser-based shared clipboard with real-time WebSocket sync. This fork extends it with login, user management, and admin controls.
+Paste a note on your laptop, then open it on your phone. MyClipboard is a self-hosted clipboard for a household or small trusted group. It runs in a browser, stores your clips on your own server and updates connected devices without a page refresh.
 
-![screenshot](screenshot.png)
+![MyClipboard on desktop with a pinned meetup note, a packing list and three private rooms](screenshot.png)
 
-## Features
+## Start with Docker
 
-### From Wklejka (original)
+For a **new installation**, run the following on a Linux x86-64 Docker host. The named volume keeps your data when the container is replaced. Already running MyClipboard? [Read the upgrade notes first](#upgrade-from-1x).
 
-- **Text, images & files** – paste (Ctrl+V), drag and drop, or use the file picker. Inline preview for PDFs, videos, and audio.
-- **Real-time sync** – WebSocket instantly propagates changes to every open browser.
-- **Tabs** – separate virtual documents (e.g. "Work", "Home") with optional auto-expiry (1 h, 24 h, 7 d, 30 d). Drag to reorder, double-click to rename.
-- **Tab locking** – lock a tab to prevent accidental deletion. Unlocking requires typing the tab name.
-- **Copy / Download / Delete** – on every entry. Delete requires inline confirmation.
-- **Link previews** – URLs in text clips automatically show a preview card.
-- **Dark mode** – auto-detects system preference, manual toggle in header.
-- **Persistent storage** – data survives container restarts.
-- **Orphan file cleanup** – unreferenced files are removed on startup.
-
-### Added in this fork
-
-- **Authentication** – login screen with session-based cookie auth (7-day expiry). No access without credentials.
-- **User management (Admin panel)** – admins can add, edit, and delete users with role assignment (user or admin).
-- **Database reset** – admin can wipe all boards, clips, and uploaded files with a single click.
-- **Database backup** – admin can export the entire database as a JSON file.
-- **Clear default clipboard** – admin can clear all entries from the default Clipboard tab without deleting other boards.
-- **Password-protected tabs** – when creating a tab with "Never" expiry, admins can optionally set a password.
-- **1 GB file upload limit** – increased from the original 100 MB.
-- **English-only UI** – removed Polish localization for a single-language experience.
-
-## Getting started
-
-### With Docker
-
-1. Create a `docker-compose.yml` file:
-
-```yaml
-services:
-  myclipboard:
-    build: .
-    ports:
-      - "3000:3000"
-    volumes:
-      - ./data:/app/data
-    restart: unless-stopped
+```sh
+docker run -d --name myclipboard --restart unless-stopped \
+  --init --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --pids-limit 100 --tmpfs /tmp:rw,noexec,nosuid,size=16m,mode=1777 \
+  -p 127.0.0.1:3000:3000 -v myclipboard-data:/app/data \
+  hoantrieu/clipboard-share:2.0.0
+docker logs myclipboard
 ```
 
-2. Start the service:
+1. Open [localhost:3000](http://localhost:3000). Sign in as `admin` with the password printed under `DEFAULT ADMIN ACCOUNT CREATED` on first start. Keep the logs private. To supply your own initial password, pass a protected `--env-file` containing `DEFAULT_ADMIN_PASSWORD` **before the first start**.
+2. Open **⚙ → Add user** to give each person a separate login.
+3. Paste text or an image, drag in a file, or choose **Attach file**. Press **Ctrl+Enter** or **⌘+Enter** to send text.
 
-```bash
-docker compose up -d
+The `latest` tag follows the newest published image. Pin `2.0.0` for repeatable deployments. For a source build, clone this repository and run `docker compose up -d --build` with a writable `./data` directory owned by UID 1000.
+
+## Shared tab or private room?
+
+<img align="right" src="docs/room-unlock.png" width="195" alt="A phone asking for the Weekend trip room password">
+
+**Clipboard** is shared. Anyone signed in can see the shopping list, copy a link or download a document.
+
+**Private rooms** need an extra password. An admin chooses **+ New tab**, names the room and sets its password. Unlocking it on a laptop does not unlock it on a phone, even under the same account. A link or QR code points to a clip; it does not grant access.
+
+- Pin important clips, search by text or filename, and filter by type.
+- Set an expiry for a clip or room. An explicit expiry also removes pinned clips.
+- Change a room password to relock other sessions. The session making the change keeps access.
+- Use the tab lock to prevent accidental edits and deletion. This is separate from the room password.
+
+Room names are visible to members. **Admins can export all room text.** Room passwords control access in the app; they do not encrypt the data on disk.
+
+<br clear="right">
+
+## How it works
+
+```mermaid
+flowchart TD
+    A[Phone or laptop] -->|Sign in and send a clip| B{Session and room access}
+    B -->|Not authorized| C[Sign in or unlock the room]
+    B -->|Authorized| D[MyClipboard · Node.js API]
+    D -->|Text and metadata| E[(store.json)]
+    D -->|Images and files| F[(Media directories)]
+    D -->|After a successful save| G{Can this session see the clip?}
+    G -->|Yes · WebSocket| H[Update the other device]
+    G -->|No| I[Withhold the clip]
 ```
 
-3. Open `http://localhost:3000` in a browser.
+[Download the interactive architecture diagram](https://github.com/HoAnTrieu/clipboard-share/releases/download/v2.0.0/myclipboard.html) and open it locally to explore the source references.
 
-### Without Docker
+One process owns the data directory. Do not run multiple instances against the same volume. Restarting the server ends browser sessions and room unlocks, but keeps accounts, clips and files.
 
-```bash
-npm install
+## Deployment and storage
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `DATA_DIR` | `/app/data` in Docker | Persistent storage for accounts, boards, clips and media |
+| `MAX_CLIP_BINARY_BYTES` | `1073741824` | 1 GiB per image or file |
+| `MAX_STORAGE_BYTES` | `5368709120` | 5 GiB total for referenced media |
+| `CLIP_RETENTION_MS` | `0` | Automatic age limit for unpinned clips; disabled by default |
+| `PUBLIC_ORIGIN` | Inferred | Set to the public HTTPS origin for shared links and WebSockets |
+
+**Other devices:** The default Compose configuration listens only on loopback. Use an HTTPS reverse proxy with WebSocket forwarding for `/ws`, set `AUTH_COOKIE_SECURE=true`, and set `TRUST_PROXY` only for a trusted proxy. Match your proxy's upload limit to the app. Browser clipboard access and PWA installation need a secure context outside localhost.
+
+**CasaOS:** Import [casaos-docker-compose.yml](casaos-docker-compose.yml). This profile publishes port 3000 to the LAN and maps `/DATA/AppData/clipboard-share/data`. Make it writable by UID 1000. Keep the service off the public Internet.
+
+**Backup:** Stop the container and copy the **whole** data volume to protected storage. Both JSON downloads (`/api/admin/backup` and `/api/export`) include private text and user metadata, but omit password hashes, salts and uploaded file contents. Neither is a restorable backup.
+
+## Upgrade from 1.x
+
+1. Record the current image ID and volume mapping. Stop the old container, back up the entire data directory, and keep the previous image for rollback.
+2. Check for non-default tabs that have no password. **A legacy tab without a password cannot be opened in 2.0 until an admin sets one.** The shared Clipboard stays accessible.
+3. Reuse your existing `/app/data` mount. The new image runs as UID 1000, not root. Check write access on the directory and its contents before starting.
+4. Start `hoantrieu/clipboard-share:2.0.0`. Sign in again, unlock a room and verify an existing file. If switching to the repository's Compose file, check the new loopback binding before relying on LAN access.
+
+For a passwordless legacy tab, use an authenticated admin session to get its ID from `GET /api/boards`, then send `PUT /api/boards/<id>` with a JSON body containing `password` (at least four characters). Use HTTPS or localhost. This sets a password without moving or deleting the clips.
+
+To roll back, stop the new instance, restore the pre-upgrade data into a separate volume and start the previous image against that copy.
+
+## Development
+
+Use Node.js 24–26 and npm 11 or newer. Run on a trusted development network; the native server listens on all interfaces.
+
+```sh
+npm ci
+npm run check
 npm start
 ```
 
-Then open `http://localhost:3000`.
+`npm run check` runs ESLint, JavaScript type checks, unit tests, browser UI tests in jsdom and integration tests with isolated storage.
 
-## Authentication
-
-On first startup, a default admin account is created. Credentials are printed to the console:
-
-```
-=== DEFAULT ADMIN ACCOUNT CREATED ===
-Username: admin
-Password: <random-password>
-====================================
-```
-
-Use these to log in. After logging in as admin, click the gear icon in the header to open the admin panel.
-
-## Production deployment on Ubuntu
-
-### 1. Install Docker
-```bash
-curl -fsSL https://get.docker.com | sh
-sudo systemctl enable --now docker
-```
-
-### 2. Pull the image
-```bash
-docker pull hoantrieu/clipboard-share:latest
-```
-
-### 3. Create a data directory
-```bash
-mkdir -p ~/myclipboard/data
-```
-
-### 4. Run the container
-```bash
-docker run -d \
-  --name myclipboard \
-  --restart unless-stopped \
-  -p 3000:3000 \
-  -v ~/myclipboard/data:/app/data \
-  hoantrieu/clipboard-share:latest
-```
-
-### 5. Get the admin password
-```bash
-docker logs myclipboard 2>&1 | grep -A5 "DEFAULT ADMIN ACCOUNT"
-```
-
-### 6. Access the app
-Open `http://<your-server-ip>:3000` and login with user `admin` and the password from step 5.
-
-### Useful commands
-```bash
-docker logs myclipboard          # View logs
-docker restart myclipboard       # Restart container
-docker stop myclipboard          # Stop container
-docker pull hoantrieu/clipboard-share:latest && docker restart myclipboard  # Update
-```
-
-## Admin panel
-
-Accessible only to users with the `admin` role.
-
-- **Users tab** — add new users, edit existing ones (username, password, role), or delete them.
-- **Settings tab** — reset the entire database (boards, clips, and all uploaded files). Requires confirmation.
-
-## Environment variables
-
-| Variable | Default | Description |
-|---|---|---|
-| `PORT` | `3000` | Port to listen on |
-| `DATA_DIR` | `./data` | Directory for persistent storage |
-| `MAX_CLIP_BINARY_BYTES` | `1073741824` (1 GB) | Maximum file upload size in bytes |
-
-## Tech stack
-
-- **Backend**: Node.js, Express, WebSocket (`ws`)
-- **Frontend**: Vanilla HTML, CSS, JavaScript
-- **Storage**: JSON file (`data/store.json`) + filesystem for images and files
-- **Auth**: Cookie-based sessions with PBKDF2 password hashing
-
-## License
-
-This project is a remix of [Wklejka](https://github.com/krbob/wklejka) by [krbob](https://github.com/krbob). See the original repository for license details.
+MyClipboard is a family-oriented remix of [Wklejka](https://github.com/krbob/wklejka) by [krbob](https://github.com/krbob). Distributed under the [MIT license](LICENSE).
