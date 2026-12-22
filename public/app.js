@@ -903,10 +903,17 @@ function uploadRequest(task, onProgress) {
         }
       }
       if (xhr.status >= 200 && xhr.status < 300) {
-        if (!parsed?.id || parsed.type !== task.type) return reject(new Error(t('unconfirmedUpload')));
+        const media = task.type === 'image' ? parsed?.imageUrl : parsed?.fileUrl;
+        const prefix = task.type === 'image' ? '/api/images/' : '/api/files/';
+        if (typeof parsed?.id !== 'string' || !parsed.id || parsed.type !== task.type
+          || !Number.isFinite(new Date(parsed.createdAt).getTime()) || !Number.isSafeInteger(parsed.createdAt)
+          || typeof media !== 'string' || !media.startsWith(prefix) || media.length === prefix.length) {
+          return reject(new Error(t('unconfirmedUpload')));
+        }
         resolve(parsed);
         return;
       }
+      if ([502, 503, 504].includes(xhr.status)) return reject(new Error(t('unconfirmedUpload')));
       const message = parsed?.error || parsed?.message || xhr.responseText.trim();
       if (xhr.status === 401) handleAuthenticationExpired();
       reject(new Error(normalizeApiErrorMessage(xhr.status, xhr.statusText, message)));

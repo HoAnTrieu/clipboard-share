@@ -383,6 +383,17 @@ test('upload rejects an HTML success page without losing the retry card', async 
   assert.match(app.document.querySelector('#uploading').textContent, /Check the room/);
 });
 
+for (const status of [200, 502, 504]) {
+  test(`upload keeps retry and warns on incomplete confirmation (${status})`, async t => {
+    const { app, xhr } = await pendingUpload(t);
+    xhr.status = status;
+    xhr.responseText = JSON.stringify({ id: 'partial', type: 'file' });
+    xhr.onload();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(app.document.querySelector('#uploading').textContent, /Check the room/);
+  });
+}
+
 test('a late upload 401 cannot sign out a new session', async t => {
   const { app, xhr } = await pendingUpload(t);
   app.window.eval('currentUser = {id:"other",role:"user"}');

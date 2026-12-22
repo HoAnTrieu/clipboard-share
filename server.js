@@ -240,7 +240,7 @@ function publicRequestOrigin(req) {
 
   // QR image GETs may omit Origin. Only upgrade the link scheme; never
   // choose a destination from X-Forwarded-Host or downgrade a TLS link.
-  const protocol = req.headers['x-forwarded-proto']?.toLowerCase() === 'https'
+  const protocol = forwardedHttps(req)
     ? 'https' : String(req.protocol || '').toLowerCase();
   const host = safeHostHeader(req.headers.host, protocol);
   if (!host || !['http', 'https'].includes(protocol)) {
@@ -596,16 +596,14 @@ function boolEnv(value, fallback) {
   return fallback;
 }
 
-// Only recognize an HTTPS upgrade of the exact public Host. Never derive
-// the allowed host, client IP or general proxy trust from forwarded headers.
-function sameHostHttpsProxy(req) {
-  if (req.headers['x-forwarded-proto']?.toLowerCase() !== 'https') return false;
-  const host = safeHostHeader(req.headers.host, 'https');
-  return !!host && req.headers.origin === `https://${host}`;
+// Only upgrade the scheme. Never derive the allowed host, client IP or
+// general proxy trust from forwarded headers. A login can have Origin: null.
+function forwardedHttps(req) {
+  return req.headers['x-forwarded-proto']?.toLowerCase() === 'https';
 }
 
 function shouldUseSecureCookie(req) {
-  return boolEnv(AUTH_COOKIE_SECURE, !!req.secure || sameHostHttpsProxy(req));
+  return boolEnv(AUTH_COOKIE_SECURE, !!req.secure || forwardedHttps(req));
 }
 
 function authCookieHeader(req) {
@@ -2374,12 +2372,11 @@ function websocketOriginAllowed(req) {
   }
 
   if (CONFIGURED_PUBLIC_ORIGINS.size) return CONFIGURED_PUBLIC_ORIGINS.has(origin);
-  if (sameHostHttpsProxy(req)) return true;
 
   const forwardedProto = TRUST_PROXY !== false && typeof req.headers['x-forwarded-proto'] === 'string'
     ? req.headers['x-forwarded-proto'].split(',')[0].trim().toLowerCase()
     : '';
-  const protocol = forwardedProto === 'https' || req.socket.encrypted ? 'https' : 'http';
+  const protocol = forwardedHttps(req) || forwardedProto === 'https' || req.socket.encrypted ? 'https' : 'http';
   const host = safeHostHeader(req.headers.host, protocol);
   return !!host && origin === `${protocol}://${host}`;
 }

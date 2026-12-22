@@ -567,6 +567,7 @@ test('HTTPS proxy preserves the browser host and port without global trust', asy
   const upgrade = (target, from = origin, proto = 'https') =>
     rawWebSocketUpgrade(target, { host, origin: from, proto });
   assert.equal((await upgrade(app)).status, 101);
+  assert.equal((await upgrade(app, `http://${host}`)).status, 403);
   assert.equal((await upgrade(app, 'https://clips.example')).status, 403);
   assert.equal((await upgrade(app, 'https://other.example:8443')).status, 403);
   assert.equal((await upgrade(app, origin, 'https, http')).status, 403);
@@ -582,6 +583,7 @@ test('auto cookies use Secure for same-host HTTPS proxy login and support LAN HT
   const login = async headers => (await jsonRequest(app, '/api/auth/login', 'POST',
     { username: 'admin', password: 'test-secret' }, headers)).headers.get('set-cookie') || '';
   assert.match(await login({ Origin: `https://127.0.0.1:${app.port}`, 'X-Forwarded-Proto': 'https' }), /; Secure/);
+  assert.ok((await login({ Origin: 'null', 'X-Forwarded-Proto': 'https' })).includes('; Secure'));
   assert.doesNotMatch(await login({ Origin: app.url }), /; Secure/);
 });
 
