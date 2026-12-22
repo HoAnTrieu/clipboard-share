@@ -300,6 +300,17 @@ test('incorrect room password does not end the account session', async (t) => {
   assert.ok(app.document.getElementById('login-screen').classList.contains('hidden'));
 });
 
+test('HTTP fallback keeps a session with no account ID in open mode', async t => {
+  const app = await bootApp({ url: 'https://clipboard.test/',
+    handleRequest: ({ url }) => url.pathname === '/api/sync'
+      ? jsonResponse({ userId: null, revision: 'one' }) : null });
+  t.after(app.close);
+  app.closeSocket();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(app.document.getElementById('login-screen').classList.contains('hidden'));
+  assert.equal(app.document.getElementById('status-text').textContent, 'Syncing via HTTP');
+});
+
 test('HTTP fallback shows remote clips while WebSocket handshakes fail', async (t) => {
   const clips = [];
   let revision = 'one';
@@ -331,6 +342,53 @@ test('a healthy session reconnects its WebSocket after a transient server discon
   app.closeSocket();
   await waitFor(() => app.socketCount() > 1, 'realtime reconnect', 4000);
   assert.equal(app.document.getElementById('status-text').textContent, 'Syncing via HTTP');
+});
+
+async function pendingUpload(t) {
+  const app = await bootApp({ url: 'https://clipboard.test/',
+    handleRequest: ({ url }) => url.pathname === '/api/auth/me'
+      ? jsonResponse({ user: { id: 'member', role: 'user' } }) : null });
+  t.after(app.close);
+  const xhr = new app.window.XMLHttpRequest();
+  xhr.send = () => {};
+  app.window.XMLHttpRequest = /** @type {any} */ (function () { return xhr; });
+  const input = app.document.querySelector('#file-input');
+  Object.defineProperty(input, 'files', { value: [new File(['abc'], 'test.bin')] });
+  let expire = () => {};
+  const schedule = app.window.setTimeout.bind(app.window);
+  app.window.setTimeout = /** @type {any} */ ((fn, delay) => {
+    if (delay === 120000) { expire = fn; return 123456; }
+    return schedule(fn, delay);
+  });
+  input.dispatchEvent(new app.window.Event('change'));
+  return { app, xhr: /** @type {any} */ (xhr), expire: () => expire() };
+}
+
+test('upload waits for server confirmation and times out without resending', async t => {
+  const { app, xhr, expire } = await pendingUpload(t);
+  xhr.upload.onprogress({ lengthComputable: true, loaded: 3, total: 3 });
+  const card = app.document.querySelector('#uploading');
+  assert.match(card.textContent, /Waiting for server confirmation/);
+  expire();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(card.textContent, /Check the room/);
+  assert.match(card.textContent, /Retry/);
+});
+
+test('upload rejects an HTML success page without losing the retry card', async t => {
+  const { app, xhr } = await pendingUpload(t);
+  xhr.responseText = '<html>Proxy</html>';
+  xhr.onload();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(app.document.querySelector('#uploading').textContent, /Check the room/);
+});
+
+test('a late upload 401 cannot sign out a new session', async t => {
+  const { app, xhr } = await pendingUpload(t);
+  app.window.eval('currentUser = {id:"other",role:"user"}');
+  xhr.status = 401;
+  xhr.onload();
+  assert.ok(app.document.getElementById('login-screen').classList.contains('hidden'));
 });
 
 test('an upload 401 returns the user to login instead of leaving a failed upload card active', async (t) => {
