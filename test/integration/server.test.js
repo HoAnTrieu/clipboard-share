@@ -1120,6 +1120,13 @@ test('QR sharing rejects missing, invalid, unknown, and nonexistent targets', as
     qrSvg(`${app.url}/?lang=en#clip=default:${clip.body.id}`),
   );
   assert.doesNotMatch(fallback.body, /qr-validation-secret/);
+  const proxy = await rawHttpGet(app, `/api/share/qr?boardId=default&clipId=${clip.body.id}`, {
+    ...authorization, Host: 'clips.example:8443', 'X-Forwarded-Proto': 'https',
+    'X-Forwarded-Host': 'ignored.example',
+  });
+  assert.equal(proxy.status, 200);
+  assert.ok(proxy.body === qrSvg(`https://clips.example:8443/#clip=default:${clip.body.id}`),
+    'QR should encode the original HTTPS host and port without an Origin header');
 });
 
 test('QR sharing enforces an ambiguous public-origin allowlist against the request origin', async (t) => {

@@ -238,8 +238,11 @@ function publicRequestOrigin(req) {
     return CONFIGURED_PUBLIC_ORIGINS.values().next().value;
   }
 
-  const host = safeHostHeader(req.headers.host);
-  const protocol = String(req.protocol || '').toLowerCase();
+  // QR image GETs may omit Origin. Only upgrade the link scheme; never
+  // choose a destination from X-Forwarded-Host or downgrade a TLS link.
+  const protocol = req.headers['x-forwarded-proto']?.toLowerCase() === 'https'
+    ? 'https' : String(req.protocol || '').toLowerCase();
+  const host = safeHostHeader(req.headers.host, protocol);
   if (!host || !['http', 'https'].includes(protocol)) {
     throw httpError(400, 'Invalid request origin', 'INVALID_REQUEST_ORIGIN');
   }
